@@ -422,6 +422,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 	base := s.base
 	r := &run{in: in, env: env, pass: s.pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: s.pass.Tree, RepairRounds: s.repairRounds, StudioRules: v.studioRules}}
 	feedback, invalid, taken := "", 0, 0
+	var repeatedProblems []string
 	for round := 1; ; round++ {
 		if round > x.maxRounds {
 			return Result{}, executor.RoundLimit(x.maxRounds)
@@ -435,8 +436,18 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		if err := env.Facts("reviewing"); err != nil {
 			return Result{}, err
 		}
-		v.rounds++
 		res, err := in.Tools.Round(ctx, sess, executor.Input{Feedback: feedback})
+		// An executor may decline an unchanged verdict correction before launching
+		// another round. Return the invalid review so Build can retry independently.
+		if repeatedProblems != nil && res.Usage == (executor.Usage{}) {
+			if e, ok := sys.AsError(err); ok && e.Class == "executor" && e.Reason == executor.ReasonRepeatedFailure {
+				r.rejectedLine(repeatedProblems)
+				err := r.invalidStop(repeatedProblems, e.Reason, false)
+				return Result{Invalid: r.invalid}, err
+			}
+		}
+		repeatedProblems = nil
+		v.rounds++
 		// A failed submission can still have measured usage. Count it before
 		// returning, without crediting the round as delivered.
 		if err != nil && res.Usage == (executor.Usage{}) {
@@ -506,7 +517,11 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 				"event": "review_tool_choice", "review": in.Number, "tool": SubmitReviewTool, "mode": "text_fallback",
 				"executor": x.desc.Name, "rejected_verdicts": r.sess.Rejected, "no_tool_reminders": r.sess.NoTool,
 			})
-			feedback = "Not a valid verdict: " + strings.Join(cappedProblems(problems), "; ") + ". A valid example: " + submitExample(submittedVerdict(res.Structured)) + ". Submit a corrected structured verdict."
+			next := "Not a valid verdict: " + strings.Join(cappedProblems(problems), "; ") + ". A valid example: " + submitExample(submittedVerdict(res.Structured)) + ". Submit a corrected structured verdict."
+			if next == feedback {
+				repeatedProblems = problems
+			}
+			feedback = next
 			continue
 		}
 		if verdict.Verdict == "approve" {

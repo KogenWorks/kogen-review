@@ -2,6 +2,8 @@ github.com/KogenAI/kogen-coordinator v0.0.0-20261116203159-d0dab3d6a948 h1:sWt/D
 github.com/KogenAI/kogen-coordinator v0.0.0-20261116203159-d0dab3d6a948/go.mod h1:SR9BBvnCfFrNHnL7J3D9lCicIubivffh21/q/4TXIFk=
 github.com/KogenAI/kogen-executor v0.0.0-20261111115604-e41db3d2d2e4 h1:JeT1neuyN0y0ldMTq0kiv8dEAsKX9wMHseopoPn6kck=
 github.com/KogenAI/kogen-executor v0.0.0-20261111115604-e41db3d2d2e4/go.mod h1:1aw+rhdSBMEagexTyXdL7aRCYZO9Vj1zTx4c88AI+hE=
+github.com/KogenAI/kogen-executor v0.0.0-20261214092902-1501d5f12438 h1:Ht+XIHS5RTJ7LpE8wfl55Hmc1HY5QNz0GTNTfTdexvI=
+github.com/KogenAI/kogen-executor v0.0.0-20261214092902-1501d5f12438/go.mod h1:1aw+rhdSBMEagexTyXdL7aRCYZO9Vj1zTx4c88AI+hE=
 github.com/KogenAI/kogen-loop v0.0.0-20261211150927-1989bdd587d5 h1:1NKLAeRmWuWB1Jq6g+QHtol6HovUCp4ZnfkYTbeMcIQ=
 github.com/KogenAI/kogen-loop v0.0.0-20261211150927-1989bdd587d5/go.mod h1:yPduvTAVdxH5egqW82Uis/ZhemRb5gNSdzTll/f6bG0=
 github.com/KogenAI/kogen-verification v0.0.0-20261111114253-4a379220bdb1 h1:u8SZRQIsNFg+3zkMCjmcABwXntAM1SUXqFTyDqyaJoo=
