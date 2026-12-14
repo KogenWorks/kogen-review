@@ -437,19 +437,24 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		}
 		v.rounds++
 		res, err := in.Tools.Round(ctx, sess, executor.Input{Feedback: feedback})
-		if err != nil {
+		// A failed submission can still have measured usage. Count it before
+		// returning, without crediting the round as delivered.
+		if err != nil && res.Usage == (executor.Usage{}) {
 			return Result{}, err
 		}
 		v.usage = v.usage.Plus(tokensOf(res.Usage))
-		if res.Ending != executor.EndFinish && res.Ending != executor.EndNoCall {
-			return Result{}, executor.Fail(executor.ReasonProtocol, "executor "+x.desc.Name+" returned the unknown round ending "+core.InspectString(string(res.Ending)))
-		}
 		v.executor.Rounds = round
 		v.executor.Usage = v.executor.Usage.Plus(res.Usage, round == 1 && earlier == nil)
 		if res.Handle.Version != "" {
 			v.executor.Version = res.Handle.Version
 		}
 		v.executorChanged()
+		if err != nil {
+			return Result{}, err
+		}
+		if res.Ending != executor.EndFinish && res.Ending != executor.EndNoCall {
+			return Result{}, executor.Fail(executor.ReasonProtocol, "executor "+x.desc.Name+" returned the unknown round ending "+core.InspectString(string(res.Ending)))
+		}
 		event := map[string]any{
 			"event": "executor_round", "role": executor.RoleReview, "review": in.Number, "round": round,
 			"executor": x.desc.Name, "ending": string(res.Ending), "usage": res.Usage, "session_id": res.Handle.SessionID,

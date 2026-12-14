@@ -153,6 +153,7 @@ func TestGeneratedMarker(t *testing.T) {
 
 // wideEnv is the Env of a review in parts over a checkout: every verification is green.
 type wideEnv struct {
+	last     *core.ExecutorState
 	repo     *git.Repo
 	start    string
 	reviewed []core.ReviewRecord
@@ -181,7 +182,7 @@ func (e *wideEnv) Save(Checkpoint) error               { return nil }
 func (e *wideEnv) Boundary([]any, *Done) error         { return nil }
 func (e *wideEnv) Reviewed(r core.ReviewRecord) error  { e.reviewed = append(e.reviewed, r); return nil }
 func (e *wideEnv) Repaired() error                     { return nil }
-func (e *wideEnv) Executor(*core.ExecutorState)        {}
+func (e *wideEnv) Executor(x *core.ExecutorState)      { e.last = x }
 func (e *wideEnv) Track() error                        { return nil }
 func (e *wideEnv) Facts(string) error                  { return nil }
 func (e *wideEnv) Progress(string)                     {}
@@ -192,6 +193,7 @@ func (e *wideEnv) Write(string, any) error             { return nil }
 // wideExec starts sessions that record their brief and approve; the session numbered foreign
 // (1-based, 0: none) answers under another session's handle.
 type wideExec struct {
+	fail    bool
 	limit   int
 	briefs  []executor.Brief
 	foreign int
@@ -218,10 +220,11 @@ func wideDescriptor() executor.Descriptor {
 func (x *wideExec) Describe() executor.Descriptor { return wideDescriptor() }
 func (x *wideExec) Start(_ context.Context, task executor.Task, _ executor.Sink) (executor.Session, error) {
 	x.briefs = append(x.briefs, task.Brief)
-	return &wideSession{id: fmt.Sprintf("review-session-%d", len(x.briefs)), foreign: len(x.briefs) == x.foreign}, nil
+	return &wideSession{fail: x.fail, id: fmt.Sprintf("review-session-%d", len(x.briefs)), foreign: len(x.briefs) == x.foreign}, nil
 }
 
 type wideSession struct {
+	fail    bool
 	id      string
 	foreign bool
 }
@@ -232,6 +235,9 @@ func (s *wideSession) Handle() executor.Handle {
 func (s *wideSession) Close() error { return nil }
 func (s *wideSession) Round(context.Context, executor.Input) (executor.RoundResult, error) {
 	h := s.Handle()
+	if s.fail {
+		return executor.RoundResult{Usage: executor.Usage{Input: core.Count(31421), Output: core.Count(475), State: executor.UsagePartial, Source: executor.UsageHarness}}, executor.Fail(executor.ReasonFailed, "no submission")
+	}
 	if s.foreign {
 		h.SessionID += "-foreign"
 	}
@@ -727,5 +733,17 @@ func TestReviewPartsRespectExecutorLimit(t *testing.T) {
 		} else if len(x.briefs) != 1 {
 			t.Fatalf("unexpected split %d", len(x.briefs))
 		}
+	}
+}
+
+func TestFailedReviewCountsMeasuredUsage(t *testing.T) {
+	r := newEdgeRepo(t)
+	r.write("source.txt", "before")
+	start := r.commit("start", nil)
+	r.write("source.txt", "after")
+	r.commit("candidate", nil)
+	_, e, _, _, err := wideReviewWith(t, r, start, &wideExec{fail: true})
+	if err == nil || !strings.Contains(err.Error(), "no submission") || len(e.reviewed) != 0 || e.last == nil || e.last.Rounds != 1 || e.last.Usage.Input == nil || *e.last.Usage.Input != 31421 || e.last.Usage.Output == nil || *e.last.Usage.Output != 475 {
+		t.Fatalf("err=%v reviews=%v usage=%+v", err, e.reviewed, e.last)
 	}
 }
