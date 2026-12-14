@@ -184,7 +184,7 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {
 	if strings.Contains(text, reviewerOldSentence) || strings.Count(text, reviewerBatchParagraph) != 1 {
 		t.Fatal("reviewer must replace exactly the old batching sentence")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "850495c7bd68a61671cb84cccaa2463791ae9357a4fae93cb55feb5a99a2ade0" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "4eb6e037e3505c1f161611d93d24ee80791d1f6edbe812730dfee60fa70d825a" {
 		t.Fatalf("reviewer hash = %s", got)
 	}
 	data, err := os.ReadFile("testdata/defs_golden.json")
