@@ -14,6 +14,7 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-coordinator/route"
+	"github.com/KogenAI/kogen-coordinator/rules"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-executor/executor"
 	"github.com/KogenAI/kogen-loop/sys"
@@ -104,9 +105,10 @@ func reviewSchema() json.RawMessage {
 // caller and the reviewer's executor state in the Build so far (each session of it, a fresh
 // review's or a part's, adds to it).
 type xreview struct {
-	in       Input
-	env      Env
-	executor *core.ExecutorState
+	in          Input
+	env         Env
+	executor    *core.ExecutorState
+	studioRules *rules.Snapshot
 	// The review's own account (account.go): when it began, the executor rounds it ran and their
 	// usage (never the executor state's running totals, which hold earlier sessions), its repair
 	// rounds and the blockers its sessions raised.
@@ -128,6 +130,11 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	defer func() { res.Account = v.account(res, err) }()
 	pass := in.Evidence.Pass
 	role := in.Intent.Role
+	snap, messages, err := reviewKnowledge(ctx, in.Candidate.Root)
+	if err != nil {
+		return Result{}, err
+	}
+	v.studioRules = snap
 	m, err := MaterialOf(in)
 	if err != nil {
 		return Result{}, err
@@ -140,6 +147,9 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	}
 	if nav := in.Intent.Plan; nav != "" {
 		authority += "\nStaged plan context for this independent review." + nav + "\n"
+	}
+	for _, text := range messages {
+		authority += "\n" + text + "\n"
 	}
 	stable := authority + "\n" + reviewTask
 	dir := filepath.Join(in.Run.Dir, "executor-review")
@@ -410,7 +420,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 	}
 
 	base := s.base
-	r := &run{in: in, env: env, pass: s.pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: s.pass.Tree, RepairRounds: s.repairRounds}}
+	r := &run{in: in, env: env, pass: s.pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: s.pass.Tree, RepairRounds: s.repairRounds, StudioRules: v.studioRules}}
 	feedback, invalid, taken := "", 0, 0
 	for round := 1; ; round++ {
 		if round > x.maxRounds {

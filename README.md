@@ -21,11 +21,15 @@ cd kogen-review
 
 ## Studio rule snapshot
 
-`Independent.Review` first calls `rules.Load` of kogen-coordinator's package `rules` (the producer owns the HTTP read, the token from the environment variable `.kogen/studio-rules.yaml` names, the cache and the scope) before the material and any model request. A project without that file reviews as before. With a snapshot the conversation gets one more user message (`Studio rules for this review ...`, then `origin`, `content_hash`, `retrieved_at`, `fallback` and one `- <id>@<revision> topic=... scope=... owner=...: <text>` line per rule), the session of every checkpoint keeps it under `studio_rules`, and `Resume` does not ask Studio again. A `*rules.Error` (`rules/refused`, `rules/hold`, `rules/unavailable`) stops the review before any request and is returned unchanged. A `submit_review` finding may carry `rule` (`<id>@<revision>`); one that is not an applied rule makes the verdict invalid (`finding rule <value> is not an applied Studio rule`). The instructions and `prompts/reviewer.md` do not change.
+At the start of each fresh review, both reviewers call Coordinator’s `rules.Load` once, before assembling material or sending a request. A checkout without `.kogen/studio-rules.yaml` needs no Studio login. Coordinator handles scope, credentials and caching. A refusal, hold or unavailable error stops Review before the first request.
+
+The native reviewer gets a user message with the snapshot’s origin, hash, retrieval time, fallback and rules. The external reviewer gets the same text in the stable brief for every part. Findings can cite only a rule applied to that review, using `<id>@<revision>`. Native resume uses the checkpoint’s `studio_rules` without fetching again. An external restart begins a fresh review.
 
 ## Review knowledge
 
-At the start of a native review, `Independent.Review` reads the target repository's `.kogen/local/knowledge/review.md` once. When present, its exact full text follows `Knowledge for the Review phase` and a blank line in a separate user message alongside the Intent and any Studio rule snapshot. Checkpoint conversations retain that message. An absent file adds no message; other read errors stop the review. No other knowledge file is read, nothing is written or tracked, and the external reviewer and reviewer instructions are unchanged.
+Both routes read only `.kogen/local/knowledge/review.md` from the target checkout, once per fresh review. Its full text follows `Knowledge for the Review phase` and a blank line. Absence is allowed. Other read errors stop Review.
+
+Native checkpoints keep the user message. External sessions share the same text in their stable brief, recorded in the private authority file and measured before splitting the source. If mandatory material leaves insufficient room for source, Review stops before starting an executor. Run `go test ./contract -run 'TestExternalReviewKnowledge|TestIndependentReviewKnowledge'` to exercise these paths.
 
 ## cmd/kogen-review
 

@@ -309,17 +309,9 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	}
 	// The scoped Studio rule snapshot is read first, before any material or model request: an
 	// unconfigured project reviews standalone, any other failure stops the review unchanged.
-	snap, err := rules.Load(ctx, in.Candidate.Root, rules.Options{})
+	snap, messages, err := reviewKnowledge(ctx, in.Candidate.Root)
 	if err != nil {
-		if errors.Is(err, rules.ErrNotConfigured) {
-			snap = nil
-		} else {
-			return Result{}, err
-		}
-	}
-	knowledge, knowledgeErr := os.ReadFile(filepath.Join(in.Candidate.Root, reviewKnowledgePath))
-	if knowledgeErr != nil && !errors.Is(knowledgeErr, os.ErrNotExist) {
-		return Result{}, knowledgeErr
+		return Result{}, err
 	}
 	nativeTools := in.Tools.Native(ToolNames)
 	tools := reviewTools(nativeTools)
@@ -334,11 +326,11 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	if snap != nil {
-		input = append(slices.Clone(input), rulesMessage(snap))
-	}
-	if knowledgeErr == nil {
-		input = append(slices.Clone(input), map[string]any{"role": "user", "content": reviewKnowledgeHeader + "\n\n" + string(knowledge)})
+	if len(messages) > 0 {
+		input = slices.Clone(input)
+		for _, text := range messages {
+			input = append(input, map[string]any{"role": "user", "content": text})
+		}
 	}
 	base := pass
 	r.pass, r.base, r.tools, r.nativeTools = pass, &base, tools, nativeTools

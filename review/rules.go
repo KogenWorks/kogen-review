@@ -26,8 +26,7 @@ func ruleRef(r rules.Rule) string {
 	return r.ID + "@" + ruleRevision(r)
 }
 
-// rulesMessage is the user message appended to the conversation of a review that applies snap.
-func rulesMessage(snap *rules.Snapshot) map[string]any {
+func rulesText(snap *rules.Snapshot) string {
 	fallback := snap.FallbackReason
 	if fallback == "" {
 		fallback = "none"
@@ -39,7 +38,7 @@ func rulesMessage(snap *rules.Snapshot) map[string]any {
 	for _, r := range snap.Rules {
 		fmt.Fprintf(&b, "\n- %s topic=%s scope=%s owner=%s: %s", ruleRef(r), r.Topic, r.Scope, r.Owner, r.Text)
 	}
-	return map[string]any{"role": "user", "content": b.String()}
+	return b.String()
 }
 
 // ruleProblem is the problem of a finding's optional rule: nil when it is absent or exactly an
