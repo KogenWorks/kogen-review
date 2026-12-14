@@ -157,7 +157,7 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	// The complete first prompt, source included, is measured before anything is sent: one that
 	// fits is the review in one session, a larger one is reviewed in ordered parts.
 	whole := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: m.Source})
-	if whole > reviewCeiling {
+	if whole > x.promptLimit() {
 		return x.reviewInParts(ctx, v, role, pass, m, authority, whole, dir)
 	}
 	env.Progress(fmt.Sprintf("kogen: reviewing (review %d)", in.Number))
@@ -218,7 +218,7 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 		return Result{}, err
 	}
 	c := &reviewParter{
-		source: m.PartsSource, sum: core.HashHex([]byte(m.PartsSource)), checks: m.Checks, catalog: string(catalog), carry: carry, blocks: blocks, ceiling: reviewCeiling,
+		source: m.PartsSource, sum: core.HashHex([]byte(m.PartsSource)), checks: m.Checks, catalog: string(catalog), carry: carry, blocks: blocks, ceiling: x.promptLimit(),
 		measure: func(dynamic string) int {
 			return reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: dynamic})
 		},
@@ -236,11 +236,11 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 		return Result{}, sys.Fail("candidate", "context_budget_exceeded", fmt.Sprintf(
 			"review: mandatory review prompt of executor %s is %d bytes without candidate source; fewer than %d bytes remain for source under the inclusive %d-byte ceiling; nothing was sent. "+
 				"Inspect the run evidence; ordinary Refine and new exact approval are required if the Intent, README or diagnostic context must shrink.",
-			x.desc.Name, c.mandatory(), MaterialPartBytes, reviewCeiling), 1)
+			x.desc.Name, c.mandatory(), MaterialPartBytes, x.promptLimit()), 1)
 	}
 	cuts, err := c.cut()
 	if err != nil {
-		return Result{}, reviewStop("the source cannot be cut into parts that fit the inclusive " + strconv.Itoa(reviewCeiling) + "-byte ceiling: " + err.Error())
+		return Result{}, reviewStop("the source cannot be cut into parts that fit the inclusive " + strconv.Itoa(x.promptLimit()) + "-byte ceiling: " + err.Error())
 	}
 	texts := c.texts(cuts)
 	// Every part is written and its complete prompt measured before the first is sent.
@@ -255,12 +255,12 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 		return Result{}, err
 	}
 	n := len(texts)
-	env.Event(map[string]any{"event": "review_parts", "review": in.Number, "parts": n, "source_bytes": len(m.PartsSource), "ceiling": reviewCeiling})
+	env.Event(map[string]any{"event": "review_parts", "review": in.Number, "parts": n, "source_bytes": len(m.PartsSource), "ceiling": x.promptLimit()})
 	noun := "parts"
 	if n == 1 {
 		noun = "part"
 	}
-	env.Progress(fmt.Sprintf("kogen: reviewing (review %d) in %d %s: the complete review prompt would be %d bytes, over the %d-byte ceiling", in.Number, n, noun, whole, reviewCeiling))
+	env.Progress(fmt.Sprintf("kogen: reviewing (review %d) in %d %s: the complete review prompt would be %d bytes, over the %d-byte ceiling", in.Number, n, noun, whole, x.promptLimit()))
 
 	current, repairs := pass, 0
 	// rendered is the list of repaired paths the parts not yet sent were last rendered with.
@@ -308,8 +308,8 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 // prompt over the ceiling stops before anything is sent.
 func (x External) stagePart(stable, dir string, review, k, n int, text string, cut reviewCut, shown []string, more int) (Part, error) {
 	prompt := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: text})
-	if prompt > reviewCeiling {
-		return Part{}, reviewStop(fmt.Sprintf("the prompt of part %d of %d for executor %s is %d bytes, over the inclusive %d-byte ceiling", k, n, x.desc.Name, prompt, reviewCeiling))
+	if prompt > x.promptLimit() {
+		return Part{}, reviewStop(fmt.Sprintf("the prompt of part %d of %d for executor %s is %d bytes, over the inclusive %d-byte ceiling", k, n, x.desc.Name, prompt, x.promptLimit()))
 	}
 	name := fmt.Sprintf("review-%d-part-%d.txt", review, k)
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
@@ -331,7 +331,7 @@ func (x External) recut(c *reviewParter, stable, dir string, ev *Material, k int
 	c.repaired = section
 	tail, err := c.cutFrom(k, cuts[k-1].From)
 	if err != nil {
-		return nil, nil, reviewStop("the source cannot be cut into parts that fit the inclusive " + strconv.Itoa(reviewCeiling) + "-byte ceiling: " + err.Error())
+		return nil, nil, reviewStop("the source cannot be cut into parts that fit the inclusive " + strconv.Itoa(x.promptLimit()) + "-byte ceiling: " + err.Error())
 	}
 	n := k - 1 + len(tail)
 	tailTexts := c.textsFrom(k, tail)
@@ -661,4 +661,13 @@ func (e *Material) deliver(part, round int) {
 	if part == len(e.ReviewParts) {
 		e.Delivered, e.Round = true, round
 	}
+}
+
+func (x External) promptLimit() int {
+	if p, ok := x.exec.(interface{ FirstPromptLimit(string) int }); ok {
+		if n := p.FirstPromptLimit(executor.RoleReview); n > 0 && n < reviewCeiling {
+			return n
+		}
+	}
+	return reviewCeiling
 }

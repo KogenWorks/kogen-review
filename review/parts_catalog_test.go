@@ -192,6 +192,7 @@ func (e *wideEnv) Write(string, any) error             { return nil }
 // wideExec starts sessions that record their brief and approve; the session numbered foreign
 // (1-based, 0: none) answers under another session's handle.
 type wideExec struct {
+	limit   int
 	briefs  []executor.Brief
 	foreign int
 	size    func(executor.Brief) int // when set, the executor reports this first-prompt size
@@ -201,6 +202,13 @@ type wideExec struct {
 type sizedWide struct{ *wideExec }
 
 func (s sizedWide) FirstPromptBytes(_ string, brief executor.Brief) int { return s.size(brief) }
+
+func (s sizedWide) FirstPromptLimit(role string) int {
+	if role != executor.RoleReview {
+		return -1
+	}
+	return s.limit
+}
 
 func wideDescriptor() executor.Descriptor {
 	return executor.Descriptor{Name: "fixture-executor", Contract: "1", Version: "1.0.0",
@@ -691,5 +699,33 @@ func TestRegenerationDoesNotMakeANonExecutableScriptExecutable(t *testing.T) {
 	}
 	if !strings.Contains(sent.String(), "row 850,value 850") {
 		t.Error("the parts do not carry the text of the kept generated file")
+	}
+}
+
+func TestReviewPartsRespectExecutorLimit(t *testing.T) {
+	r := newEdgeRepo(t)
+	r.write("a.txt", "start\n")
+	start := r.commit("start", nil)
+	r.write("a.txt", exactly(160000, "x"))
+	r.commit("candidate", nil)
+	size := func(b executor.Brief) int { return len(b.Stable) + len(b.Dynamic) + 1000 }
+	for _, limit := range []int{131072, reviewCeiling + 1, 0} {
+		x := &wideExec{size: size, limit: limit}
+		_, _, _, _, err := wideReviewWith(t, r, start, x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if limit == 131072 {
+			if len(x.briefs) < 2 {
+				t.Fatalf("only %d parts", len(x.briefs))
+			}
+			for _, b := range x.briefs {
+				if size(b) > limit || !strings.HasPrefix(b.Dynamic, "# Review part ") {
+					t.Fatalf("oversized or unpartitioned: %d", size(b))
+				}
+			}
+		} else if len(x.briefs) != 1 {
+			t.Fatalf("unexpected split %d", len(x.briefs))
+		}
 	}
 }
