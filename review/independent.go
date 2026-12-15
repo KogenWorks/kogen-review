@@ -268,6 +268,7 @@ type run struct {
 	in          Input
 	env         Env
 	pass        verify.Pass
+	checked     bool
 	sess        Session
 	tools       []any
 	nativeTools *tools.Tools
@@ -420,30 +421,13 @@ func (r *run) save(stage string) error {
 // or stops. A pending verdict (a review resumed while its verdict was being verified) is
 // judged first.
 func (r *run) loop(ctx context.Context, pending *Verdict, tree string) (Result, error) {
-	env := r.env
-	for {
-		if pending == nil {
-			if err := r.save(route.StageReview); err != nil {
-				return Result{}, err
-			}
-			if err := env.Facts("reviewing"); err != nil {
-				return Result{}, err
-			}
-			verdict, err := r.converse(ctx)
-			if err != nil {
-				return Result{Invalid: r.invalid, Environment: r.environment()}, err
-			}
-			if tree, err = candidateTree(r.in.Candidate); err != nil {
-				return Result{}, err
-			}
-			pending = &verdict
-		}
+	if pending != nil {
 		approved, again, err := r.evaluate(ctx, *pending, tree)
-		pending = nil
 		if err != nil || !again {
 			return approved, err
 		}
 	}
+	return r.converse(ctx)
 }
 
 // retry is the explicit resume of a blocked review (REV-5): fresh verification of the
@@ -520,7 +504,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {
 		return Result{}, err
 	}
 	feedback = delivery + feedback
-	r.pass = pass
+	r.pass, r.checked = pass, true
 	if pass.Green {
 		r.sess.GreenTree = pass.Tree
 	}
@@ -677,14 +661,17 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	// reviewer can commit.
 	seen := r.seenTree()
 	final := r.pass
-	if !(r.pass.Green && tree == r.pass.Tree) {
+	if !r.pass.Green || tree != r.pass.Tree {
 		pending := review
 		pending.Verdict = "pending"
 		if err := env.Reviewed(pending); err != nil {
 			return Result{}, false, err
 		}
-		if final, err = env.Verify(ctx); err != nil {
-			return Result{Record: review, Repairs: r.sess.RepairRounds}, false, err
+		if !r.checked || tree != final.Tree {
+			if final, err = env.Verify(ctx); err != nil {
+				return Result{Record: review, Repairs: r.sess.RepairRounds}, false, err
+			}
+			r.checked = true
 		}
 		if final.Green {
 			r.sess.GreenTree = final.Tree
@@ -888,31 +875,48 @@ func deliveredParts(before, after []string) bool {
 	return false
 }
 
-func (r *run) converse(ctx context.Context) (Verdict, error) {
+func (r *run) converse(ctx context.Context) (Result, error) {
 	env := r.env
-	for {
-		afterTarget := r.sess.Requests >= reviewWorkingBudget
+	var result Result
+	var resp *provider.Response
+	var active []any
+	var afterTarget, required bool
+	var force string
+	var before []string
+	start := true
+	request := func(ctx context.Context) (*provider.Response, []any, error) {
+		if start {
+			if err := r.save(route.StageReview); err != nil {
+				return nil, nil, err
+			}
+			if err := env.Facts("reviewing"); err != nil {
+				return nil, nil, err
+			}
+			start = false
+		}
+		afterTarget = r.sess.Requests >= reviewWorkingBudget
 		focusOpen := r.sess.FocusOpen
 		r.sess.Requests++
 		if err := r.save(route.StageReview); err != nil {
-			return Verdict{}, err
+			return nil, nil, err
 		}
-		force, notice := "", ""
-		var before, projected []string
+		force, before = "", nil
+		notice := ""
+		var projected []string
 		if afterTarget || r.sess.Remind {
 			var err error
 			before, err = r.unread(completedInput(r.sess.Input))
 			if err != nil {
-				return Verdict{}, err
+				return nil, nil, err
 			}
 			before = slices.Clone(before)
 			projected, err = r.unread(r.sess.Input)
 			if err != nil {
-				return Verdict{}, err
+				return nil, nil, err
 			}
 		}
 		stalledRead := afterTarget && !r.sess.ToolProgress && len(projected) > 0 && !deliveredParts(before, projected)
-		required := r.sess.Remind || stalledRead
+		required = r.sess.Remind || stalledRead
 		if stalledRead {
 			notice = stalledReadNotice + reminderText(nil, projected)
 		} else if afterTarget && len(projected) > 0 {
@@ -976,16 +980,17 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				},
 			})
 		}
-		resp, active, err := send()
+		var err error
+		resp, active, err = send()
 		if err != nil && refusesCeiling(err) {
 			// The Env refused the whole conversation before sending: the reviewer resets its own
 			// working context once and sends the request again (reset.go).
 			event, progress, rerr := r.reset(err, &force, &notice, afterTarget && deliveredParts(before, projected))
 			if rerr != nil {
-				return Verdict{}, rerr
+				return nil, nil, rerr
 			}
 			if err := r.save(route.StageReview); err != nil {
-				return Verdict{}, err
+				return nil, nil, err
 			}
 			env.Event(event)
 			env.Progress(progress)
@@ -1006,16 +1011,17 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 			before = r.sess.ResetUnread
 			resp, active, err = send()
 		}
-		if err != nil {
-			return Verdict{}, err
-		}
+		return resp, active, err
+	}
+	check := func(ctx context.Context) ([]string, error) {
+		var err error
 		// The reminder request is over: ordinary tool choice again.
 		r.sess.Remind = false
 		// The granted reopen's one open request has been answered.
 		r.sess.FocusOpen = false
 		r.sess.Usage = r.sess.Usage.Plus(ResponseTokens(r.sess.Role, resp))
 		if err := env.Track(); err != nil {
-			return Verdict{}, err
+			return nil, err
 		}
 		input := slices.Concat(active, tools.Replay(resp.Items))
 		var unread []string
@@ -1023,7 +1029,7 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 		if afterTarget {
 			unread, err = r.unread(completedInput(input))
 			if err != nil {
-				return Verdict{}, err
+				return nil, err
 			}
 			advanced = deliveredParts(before, unread)
 			if advanced {
@@ -1060,16 +1066,16 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 		for i := range calls {
 			call := calls[i]
 			if err := env.Err(); err != nil {
-				return Verdict{}, err
+				return nil, err
 			}
 			if err := env.Custody(); err != nil {
-				return Verdict{}, err
+				return nil, err
 			}
 			if err := project.ValidateSource(r.in.Intent.Source); err != nil {
-				return Verdict{}, err
+				return nil, err
 			}
 			if err := env.Boundary(slices.Concat(input, outs), nil); err != nil {
-				return Verdict{}, err
+				return nil, err
 			}
 			switch {
 			case verdict != nil:
@@ -1082,7 +1088,7 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				if _, request := args["refresh_verification"]; request {
 					text, probs, err := r.refreshVerification(ctx, args)
 					if err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 					if probs != nil {
 						problems = probs
@@ -1098,7 +1104,7 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				sourceOnly = missing
 				focusExempt = len(r.sess.FocusRequested) > beforeFocus
 				if err != nil {
-					return Verdict{}, err
+					return nil, err
 				}
 				if probs != nil {
 					problems = probs
@@ -1114,12 +1120,12 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				before := ""
 				if edits {
 					if before, err = candidateTree(r.in.Candidate); err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 				}
 				out, err := tl.Call(call)
 				if err != nil {
-					return Verdict{}, err
+					return nil, err
 				}
 				// Compare the tool result before attaching unique probe metadata.
 				evidence := out.Cut().Value()
@@ -1132,7 +1138,7 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				if edits {
 					after, err := candidateTree(r.in.Candidate)
 					if err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 					tree = after
 					if probe {
@@ -1165,11 +1171,11 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 				env.Event(event)
 				done := &Done{Call: call.Item, Result: result.Value()}
 				if err := env.Boundary(slices.Concat(input, outs), done); err != nil {
-					return Verdict{}, err
+					return nil, err
 				}
 				if call.Name == "shell" {
 					if err := env.BaselineIntact(); err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 				}
 				outs = append(outs, call.Output(result))
@@ -1219,7 +1225,7 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 					// response. The marker is not sent, saved or used for validation.
 					projected, err := r.unread(slices.Concat(input, []any{map[string]any{"role": "assistant"}}))
 					if err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 					if deliveredParts(unread, projected) {
 						exempt = true
@@ -1248,16 +1254,16 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 			r.allowance("unread_progress_exempt", nil)
 		case problems != nil && len(calls) == 0:
 			if r.sess.NoTool >= 1 && !r.sess.Restored {
-				return Verdict{}, r.invalidStop(problems, "no_tool_reminder_exhausted", force != "")
+				return nil, r.invalidStop(problems, "no_tool_reminder_exhausted", force != "")
 			}
 			if r.sess.NoTool >= noToolReminderCap {
-				return Verdict{}, r.invalidStop(problems, "no_tool_reminder_cap", force != "")
+				return nil, r.invalidStop(problems, "no_tool_reminder_cap", force != "")
 			}
 			var unread []string
 			if !r.external {
 				var err error
 				if unread, err = r.unread(input); err != nil {
-					return Verdict{}, err
+					return nil, err
 				}
 			}
 			input = append(input, map[string]any{"role": "user", "content": reminderText(problems, unread)})
@@ -1277,24 +1283,41 @@ func (r *run) converse(ctx context.Context) (Verdict, error) {
 					}
 					r.sess.Input = input
 					if err := r.save(route.StageReview); err != nil {
-						return Verdict{}, err
+						return nil, err
 					}
 					stop.Lines = append(stop.Lines, problems...)
 				}
-				return Verdict{}, stop
+				return nil, stop
 			}
 			r.allowance("rejected_verdict", problems)
 		case verdict != nil:
 			r.sess.Input = input
 			if !r.external {
 				if err := env.Delivered(input); err != nil {
-					return Verdict{}, err
+					return nil, err
 				}
 			}
-			return *verdict, nil
+			tree, err := candidateTree(r.in.Candidate)
+			if err != nil {
+				return nil, err
+			}
+			result, start, err = r.evaluate(ctx, *verdict, tree)
+			if err != nil || !start {
+				return nil, err
+			}
+			return []string{lastUserContent(r.sess.Input)}, nil
+		}
+		if problems == nil {
+			problems = []string{"Call submit_review when the scoped review and repairs are complete"}
 		}
 		r.sess.Input = input
+		return problems, nil
 	}
+	err := r.reviewGoal(ctx, request, check)
+	if err != nil && result.Record.Verdict == "" {
+		result.Invalid, result.Environment = r.invalid, r.environment()
+	}
+	return result, err
 }
 
 // refreshVerification handles a submit_review call that carries refresh_verification: the
@@ -1357,7 +1380,7 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str
 		return "refresh_verification: the candidate changed while it was verified: the verification measured tree " + pass.Tree +
 			", not the requested tree " + current + "; its results are not applied to your candidate.\n" + results + "\n" + delivery, nil, nil
 	}
-	r.pass = pass
+	r.pass, r.checked = pass, true
 	if pass.Green {
 		r.sess.GreenTree = pass.Tree
 	}

@@ -385,8 +385,11 @@ func TestResetFieldsSurviveTheRepairReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Checkpoint = &review.Checkpoint{Stage: route.StageReview, Pass: &red, Session: raw}
-	h.verifies = []verify.Pass{{N: 3, Tree: greenTree, Failing: []string{"check:lint"}}, {N: 4, Tree: greenTree, Green: true}}
-	h.answers = []*provider.Response{filler(call("call-submit-1", "submit_review", approve)), submitReview(approve)}
+	h.verifies = []verify.Pass{{N: 3, Tree: greenTree, Failing: []string{"check:lint"}}, {N: 4, Tree: otherTree, Green: true}}
+	h.answers = []*provider.Response{filler(call("call-submit-1", "submit_review", approve)), batch(
+		[2]string{"write_file", `{"path":"app.txt","content":"candidate, edited after the green pass\n"}`},
+		[2]string{"submit_review", approve},
+	)}
 	res, err := review.Independent{}.Resume(context.Background(), in, h)
 	if err != nil {
 		t.Fatal(err)

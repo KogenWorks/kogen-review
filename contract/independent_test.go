@@ -833,6 +833,9 @@ func repairFeedback(t *testing.T, first string, passes func() []verify.Pass) str
 	writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), otherText)
 	h.answers = []*provider.Response{submitReview(first), submitReview(first)}
 	h.verifies = passes()
+	if !h.verifies[0].Green {
+		h.answers[1] = batch([2]string{"write_file", `{"path":"app.txt","content":"candidate\n"}`}, [2]string{"submit_review", first})
+	}
 	if _, err := (review.Independent{}).Review(context.Background(), in, h); err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +870,7 @@ func TestIndependentRepairFeedbackListsRequirementsAfterFailedVerification(t *te
 	t.Parallel()
 	one := `{"verdict":"approve","findings":[],"requirements":[{"requirement":"R1","evidence":"test","ref":"t","met":true}]}`
 	got := repairFeedback(t, one, func() []verify.Pass {
-		return []verify.Pass{{N: 2, Clean: true, Green: false, Tree: otherTree, Failing: []string{"check:lint"}}, {N: 3, Clean: true, Green: true, Tree: otherTree}}
+		return []verify.Pass{{N: 2, Clean: true, Green: false, Tree: otherTree, Failing: []string{"check:lint"}}, {N: 3, Clean: true, Green: true, Tree: greenTree}}
 	})
 	if !strings.Contains(got, "Final verification of your repairs failed.") || !strings.HasSuffix(got, repairListedHeader+"\n- R1") {
 		t.Errorf("feedback: %q", got)

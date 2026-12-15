@@ -17,6 +17,7 @@ import (
 	"github.com/KogenAI/kogen-coordinator/rules"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-verification/verify"
 )
@@ -423,27 +424,32 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 	r := &run{in: in, env: env, pass: s.pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: s.pass.Tree, RepairRounds: s.repairRounds, StudioRules: v.studioRules}}
 	feedback, invalid, taken := "", 0, 0
 	var repeatedProblems []string
-	for round := 1; ; round++ {
+	var result Result
+	var res executor.RoundResult
+	round := 0
+	request := func(ctx context.Context) (*provider.Response, []any, error) {
+		round++
 		if round > x.maxRounds {
-			return Result{}, executor.RoundLimit(x.maxRounds)
+			return nil, nil, executor.RoundLimit(x.maxRounds)
 		}
 		if err := ev.check(dir, s.part); err != nil {
-			return Result{}, err
+			return nil, nil, err
 		}
 		if err := r.save(route.StageReview); err != nil {
-			return Result{}, err
+			return nil, nil, err
 		}
 		if err := env.Facts("reviewing"); err != nil {
-			return Result{}, err
+			return nil, nil, err
 		}
-		res, err := in.Tools.Round(ctx, sess, executor.Input{Feedback: feedback})
+		var err error
+		res, err = in.Tools.Round(ctx, sess, executor.Input{Feedback: feedback})
 		// An executor may decline an unchanged verdict correction before launching
 		// another round. Return the invalid review so Build can retry independently.
 		if repeatedProblems != nil && res.Usage == (executor.Usage{}) {
 			if e, ok := sys.AsError(err); ok && e.Class == "executor" && e.Reason == executor.ReasonRepeatedFailure {
 				r.rejectedLine(repeatedProblems)
 				err := r.invalidStop(repeatedProblems, e.Reason, false)
-				return Result{Invalid: r.invalid}, err
+				return nil, nil, err
 			}
 		}
 		repeatedProblems = nil
@@ -451,7 +457,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		// A failed submission can still have measured usage. Count it before
 		// returning, without crediting the round as delivered.
 		if err != nil && res.Usage == (executor.Usage{}) {
-			return Result{}, err
+			return nil, nil, err
 		}
 		v.usage = v.usage.Plus(tokensOf(res.Usage))
 		v.executor.Rounds = round
@@ -461,10 +467,10 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		}
 		v.executorChanged()
 		if err != nil {
-			return Result{}, err
+			return nil, nil, err
 		}
 		if res.Ending != executor.EndFinish && res.Ending != executor.EndNoCall {
-			return Result{}, executor.Fail(executor.ReasonProtocol, "executor "+x.desc.Name+" returned the unknown round ending "+core.InspectString(string(res.Ending)))
+			return nil, nil, executor.Fail(executor.ReasonProtocol, "executor "+x.desc.Name+" returned the unknown round ending "+core.InspectString(string(res.Ending)))
 		}
 		event := map[string]any{
 			"event": "executor_round", "role": executor.RoleReview, "review": in.Number, "round": round,
@@ -477,12 +483,15 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		if res.Handle.SessionID == h.SessionID && res.Ending == executor.EndFinish && !ev.delivered(s.part) {
 			ev.deliver(s.part, round)
 			if err := ev.persist(dir); err != nil {
-				return Result{}, err
+				return nil, nil, err
 			}
 		}
 		if err := env.Track(); err != nil {
-			return Result{}, err
+			return nil, nil, err
 		}
+		return &provider.Response{ID: res.Handle.SessionID}, nil, nil
+	}
+	check := func(ctx context.Context) ([]string, error) {
 		if res.Ending == executor.EndNoCall {
 			problems := []string{"the reviewer ended its round without a verdict"}
 			// The first round without a verdict is answered with one reminder, as the native
@@ -491,16 +500,16 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 			// The round limit is checked at the head of the loop, so a reminder grants no round.
 			if r.sess.NoTool >= 1 {
 				err := r.invalidStop(problems, "executor_no_call", false)
-				return Result{Invalid: r.invalid}, err
+				return nil, err
 			}
 			r.sess.NoTool++
 			r.allowance("no_tool_turn", nil)
 			feedback = reminderText(problems, nil)
-			continue
+			return []string{feedback}, nil
 		}
 		verdict, problems, err := x.verdictOf(r, res.Structured)
 		if err != nil {
-			return Result{}, err
+			return nil, err
 		}
 		if problems != nil {
 			invalid++
@@ -508,7 +517,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 			if invalid > rejectedVerdictCap {
 				r.rejectedLine(problems)
 				err := r.invalidStop(problems, "rejected_verdict_exhausted", false)
-				return Result{Invalid: r.invalid}, err
+				return nil, err
 			}
 			r.allowance("rejected_verdict", problems)
 			// An external executor's structured verdict has no API-level tool choice to force: the
@@ -522,7 +531,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 				repeatedProblems = problems
 			}
 			feedback = next
-			continue
+			return []string{feedback}, nil
 		}
 		if verdict.Verdict == "approve" {
 			// Before accepting an approval: the material it rests on was delivered completely in
@@ -532,26 +541,31 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 				if s.part > 0 {
 					detail = fmt.Sprintf("the review material of part %d of %d was not completely delivered in a completed round of the reviewer session", s.part, len(ev.ReviewParts))
 				}
-				return Result{}, custodyInvalid(detail)
+				return nil, custodyInvalid(detail)
 			}
 			if err := ev.check(dir, s.part); err != nil {
-				return Result{}, err
+				return nil, err
 			}
 		}
 		tree, err := candidateTree(in.Candidate)
 		if err != nil {
-			return Result{}, err
+			return nil, err
 		}
-		approved, again, err := r.evaluate(ctx, *verdict, tree)
+		var again bool
+		result, again, err = r.evaluate(ctx, *verdict, tree)
 		v.defects = append(v.defects, r.sess.Blockers[taken:]...)
 		taken, v.repairs = len(r.sess.Blockers), r.sess.RepairRounds
 		if err != nil || !again {
-			return approved, err
+			return nil, err
 		}
 		feedback = lastUserContent(r.sess.Input)
 		r.sess.Input = nil
 		invalid = 0
+		return []string{feedback}, nil
 	}
+	err = r.reviewGoal(ctx, request, check)
+	result.Invalid = r.invalid
+	return result, err
 }
 
 // verdictOf decodes the structured submission and validates it with the native verdict rules.

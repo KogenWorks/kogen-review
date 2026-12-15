@@ -1,6 +1,6 @@
 # kogen-loop consumes suite
 
-This package states what kogen-review relies on from kogen-loop (module `github.com/KogenAI/kogen-loop`), at the version `go.mod` pins now (`v0.0.0-20261211150927-1989bdd587d5`). It is the consumer side of the two-sided contract: kogen-loop's own suites state what it provides, this one states exactly what kogen-review uses of it, so a change to kogen-loop that kogen-review would feel fails here, in kogen-review's own `go test ./...`, without building kogen-review against it. It asserts nothing kogen-review does not use. kogen-review's `contract/` (what kogen-review provides) is unchanged.
+This package states what kogen-review relies on from kogen-loop (module `github.com/KogenAI/kogen-loop`), at the version `go.mod` pins now (`v0.0.0-20261215171823-6258bd797320`). It is the consumer side of the two-sided contract: kogen-loop's own suites state what it provides, this one states exactly what kogen-review uses of it, so a change to kogen-loop that kogen-review would feel fails here, in kogen-review's own `go test ./...`, without building kogen-review against it. It asserts nothing kogen-review does not use. kogen-review's `contract/` (what kogen-review provides) is unchanged.
 
 Run it with the rest of the module, or alone:
 
@@ -19,11 +19,11 @@ Every item is asserted so that changing what kogen-review relies on fails the su
 
 ## Isolation
 
-`TestMain` unsets every inherited `GIT_*` and `KOGEN_*` variable and `EMAIL`, sets a `HOME` of its own (`os.MkdirTemp`, removed afterwards), `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0`, as `contract/` does. The suite imports only the standard library and kogen-loop's `provider`, `sys` and `tools`, never a package of kogen-review or any other module (`net` or `net/...` included), and requires nothing in `go.mod`. There is no listener, HTTP server or fixed port; every file is under `t.TempDir()`; it reads neither kogen-review's sources, the module cache nor another repository; there is no `t.Skip`, sleep or build constraint, no state is shared between tests, and it passes under `-race -count=1 -shuffle=on` and `-trimpath`, with a Git directory that does not exist, a `HOME` whose `.gitconfig` signs commits with a key that does not exist and `GOPROXY=off`.
+`TestMain` unsets every inherited `GIT_*` and `KOGEN_*` variable and `EMAIL`, sets a `HOME` of its own (`os.MkdirTemp`, removed afterwards), `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0`, as `contract/` does. The suite imports only the standard library and kogen-loop's `loop`, `provider`, `sys` and `tools`, never a package of kogen-review or any other module (`net` or `net/...` included), and requires nothing in `go.mod`. There is no listener, HTTP server or fixed port; every file is under `t.TempDir()`; it reads neither kogen-review's sources, the module cache nor another repository; there is no `t.Skip`, sleep or build constraint, no state is shared between tests, and it passes under `-race -count=1 -shuffle=on` and `-trimpath`, with a Git directory that does not exist, a `HOME` whose `.gitconfig` signs commits with a key that does not exist and `GOPROXY=off`.
 
 ## Coverage check
 
-The inventory below was derived with a go/types observer over the non-test Go files of kogen-review's packages outside `contract/`, `consumes/` and `features/` (`review`, `cmd/kogen-review`): every identifier that resolves (`Uses` or `Selections`) to an exported package-level object of a package of module `github.com/KogenAI/kogen-loop`, or to a method or field of one of its named types, named `pkg.Name` or `pkg.Type.Member` by the declaring type (53 uses). The same observer, run on the checkout, compares that list with the identifiers the tests of this package name and with this inventory; it must print `ok`:
+The inventory below was derived with a go/types observer over the non-test Go files of kogen-review's packages outside `contract/`, `consumes/` and `features/` (`review`, `cmd/kogen-review`): every identifier that resolves (`Uses` or `Selections`) to an exported package-level object of a package of module `github.com/KogenAI/kogen-loop`, or to a method or field of one of its named types, named `pkg.Name` or `pkg.Type.Member` by the declaring type. The same observer, run on the checkout, compares that list with the identifiers the tests of this package name and with this inventory; it must print `ok`:
 
 ```sh
 d=$(mktemp -d) && node -e "process.stdout.write(require('./features/steps/k-consumes-review__observer.js').source)" > "$d/main.go" && printf 'module observer\n\ngo 1.27\n' > "$d/go.mod" && (cd "$d" && go build -o observer .) && "$d/observer" . kogen-coordinator=github.com/KogenAI/kogen-coordinator kogen-executor=github.com/KogenAI/kogen-executor kogen-loop=github.com/KogenAI/kogen-loop kogen-verification=github.com/KogenAI/kogen-verification
@@ -35,6 +35,19 @@ One row per use; the other cells name the tests asserting it (`api_test.go` hold
 
 | Use | Tests |
 | --- | --- |
+| `loop.Goal` | api_test.go |
+| `loop.GoalLoop` | api_test.go |
+| `loop.GoalLoop.Goal` | api_test.go |
+| `loop.GoalLoop.Requester` | api_test.go |
+| `loop.GoalLoop.Round` | api_test.go |
+| `loop.GoalLoop.Run` | api_test.go |
+| `loop.GoalLoop.Tree` | api_test.go |
+| `loop.GoalReached` | api_test.go |
+| `loop.GoalResult.Outcome` | api_test.go |
+| `loop.GoalResult.Unmet` | api_test.go |
+| `loop.Request` | api_test.go |
+| `loop.Round` | api_test.go |
+| `loop.Round.Terminal` | api_test.go |
 | `provider.Client` | api_test.go, TestNewClientIsAUsableClient, TestRespondRefusesBeforeAnyTransport |
 | `provider.Client.Respond` | api_test.go, TestRespondRefusesBeforeAnyTransport, TestRequestRoleRoutesTheRequest, TestRequestInputInstructionsAndToolsCountAgainstTheBudget, TestRequestToolChoiceIsRefusedWhereItCannotBeForced |
 | `provider.Fingerprint` | api_test.go, TestFingerprintIsTheSHA256AndLengthOfTheBytes |
@@ -47,6 +60,7 @@ One row per use; the other cells name the tests asserting it (`api_test.go` hold
 | `provider.Request.ToolChoice` | api_test.go, TestRequestToolChoiceIsRefusedWhereItCannotBeForced |
 | `provider.Request.Tools` | api_test.go, TestRequestInputInstructionsAndToolsCountAgainstTheBudget |
 | `provider.Response` | api_test.go, TestResponseItemsAreTheOutputItemsInOrder |
+| `provider.Response.ID` | api_test.go |
 | `provider.Response.Items` | api_test.go, TestResponseItemsAreTheOutputItemsInOrder |
 | `provider.SupportsToolChoice` | api_test.go, TestSupportsToolChoice, TestRequestToolChoiceIsRefusedWhereItCannotBeForced |
 | `sys.AsError` | api_test.go, TestAsErrorFindsTheStopInAnErrorChain |

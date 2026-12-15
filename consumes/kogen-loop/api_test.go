@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/KogenAI/kogen-loop/loop"
 	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-loop/tools"
@@ -12,6 +13,12 @@ import (
 // The exported API kogen-review uses of kogen-loop, pinned at compile time: a change of a
 // signature, a type or a field fails to compile here (item names are the inventory's).
 var (
+	_ loop.Request
+	_                                                                       = loop.GoalLoop{Round: loop.Round{Terminal: []string{"submit_review"}}, Requester: nil, Goal: loop.Goal(nil), Tree: nil}
+	_ func(*loop.GoalLoop, context.Context, []any) (loop.GoalResult, error) = (*loop.GoalLoop).Run
+	_                                                                       = func(r loop.GoalResult) (bool, []string) { return r.Outcome == loop.GoalReached, r.Unmet }
+	_                                                                       = func(r provider.Response) string { return r.ID }
+
 	// provider: kogen-review/cmd/kogen-review/main.go builds the client and sends requests;
 	// review/independent.go asks about forced tool calls and fingerprints tool evidence.
 	_ func(string) *provider.Client                                                                                          = provider.NewClient

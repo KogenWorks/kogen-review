@@ -124,8 +124,9 @@ func TestRepairCheckpointInterruptionDoesNotRecount(t *testing.T) {
 	h := &interruptRepairSave{fakeEnv: base}
 	writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), otherText)
 	h.answers = []*provider.Response{submitReview(`{"verdict":"approve","findings":[]}`), submitReview(`{"verdict":"approve","findings":[]}`), submitReview(`{"verdict":"approve","findings":[]}`)}
-	for i := 0; i < 3; i++ {
-		h.verifies = append(h.verifies, verify.Pass{N: i + 2, Tree: otherTree, Failing: []string{"check:lint"}})
+	h.verifies = []verify.Pass{
+		{N: 2, Tree: otherTree, Failing: []string{"check:lint"}},
+		{N: 3, Tree: otherTree, Failing: []string{"check:lint"}},
 	}
 	_, err := review.Independent{}.Review(context.Background(), in, h)
 	if err == nil || !h.stopped {
