@@ -295,7 +295,12 @@ func report(res review.Result, err error) (result, int) {
 	}
 	se, ok := sys.AsError(err)
 	if !ok {
-		se = sys.Fail("kogen-review", "failed", err.Error(), 1)
+		var in *sys.Interrupted
+		if errors.As(err, &in) {
+			se = sys.Fail("kogen-review", "interrupted", in.Error(), in.ExitCode())
+		} else {
+			se = sys.Fail("kogen-review", "failed", err.Error(), 1)
+		}
 	}
 	out.Error = &stop{Class: se.Class, Reason: se.Reason, Detail: se.Detail, Lines: core.NonNil(se.Lines)}
 	switch {

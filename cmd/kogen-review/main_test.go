@@ -502,3 +502,10 @@ func TestConfinedAuthorityRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestReportInterrupt(t *testing.T) {
+	_, code := report(review.Result{}, &sys.Interrupted{Signal: "SIGINT"})
+	if code != 130 {
+		t.Fatalf("exit %d, want 130", code)
+	}
+}
