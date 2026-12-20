@@ -271,3 +271,26 @@ func TestReviewerRejectsUnjustifiedComplexity(t *testing.T) {
 		}
 	}
 }
+
+// TestSharedTestSupportRuleNamesEveryManifest pins that the runtime-manifest clause of
+// SharedTestSupportRule names every manifest that sharedTestSupportLine can list.
+func TestSharedTestSupportRuleNamesEveryManifest(t *testing.T) {
+	const marker = "Manifest needed at run time: a listed project manifest ("
+	_, rest, ok := strings.Cut(SharedTestSupportRule, marker)
+	if !ok {
+		t.Fatalf("got no %q clause, want one", marker)
+	}
+	list, _, ok := strings.Cut(rest, ")")
+	if !ok {
+		t.Fatal("got unterminated manifest list, want closing ')'")
+	}
+	named := map[string]bool{}
+	for _, item := range strings.Split(list, ",") {
+		named[strings.TrimSpace(item)] = true
+	}
+	for name := range manifestNames {
+		if !named[name] {
+			t.Errorf("got manifest list %q, want %q named", list, name)
+		}
+	}
+}
