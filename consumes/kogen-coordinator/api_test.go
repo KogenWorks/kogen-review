@@ -4,6 +4,7 @@ import (
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-coordinator/route"
+	"github.com/KogenAI/kogen-loop/sys"
 )
 
 // What kogen-review calls of kogen-coordinator, pinned at compile time: a change of a
@@ -27,11 +28,11 @@ var (
 	_ string = git.TreeEntry{}.Path
 
 	// cmd/kogen-review/main.go and review/material.go.
-	_ func(string) string                   = project.IntentDir
-	_ func(string) string                   = project.FeaturePath
-	_ func(string) string                   = project.ModelPath
-	_ string                                = project.ConfigPath
-	_ func(string) (*project.Config, error) = project.LoadConfig
+	_ func(string) string                                    = project.IntentDir
+	_ func(string) string                                    = project.FeaturePath
+	_ func(string) string                                    = project.ModelPath
+	_ string                                                 = project.ConfigPath
+	_ func(string, ...*sys.Session) (*project.Config, error) = project.LoadConfig
 	// review/material.go, review/independent.go.
 	_ func(*project.SourceRef) string = project.SourceMessage
 	_ func(*project.SourceRef) error  = project.ValidateSource

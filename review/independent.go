@@ -71,6 +71,9 @@ type Verdict struct {
 	// Requirements is the reviewer's evidence for each requirement of the approved Intent (none
 	// when the submission had no requirements).
 	Requirements []Requirement `json:"requirements,omitempty"`
+	// DesignReferences is the reviewer's visual comparison rows for kogen-design-reference
+	// entries of the approved Intent (none when the submission had none).
+	DesignReferences []DesignReference `json:"design_references,omitempty"`
 }
 
 // Dropped is the number of blocking and of note findings a verdict's cut dropped.
@@ -221,6 +224,9 @@ type Session struct {
 	// origin, retrieved_at and fallback_reason), retained so a resume keeps the rules the review
 	// started with and checks findings against them; absent when none was applied.
 	StudioRules *rules.Snapshot `json:"studio_rules,omitempty"`
+	// OpenedImages are the repo-relative paths this native review opened successfully with
+	// view_image, retained across working-context resets and resume.
+	OpenedImages []string `json:"opened_images,omitempty"`
 }
 
 // Encode is the JSON a checkpoint keeps of the session.
@@ -309,6 +315,9 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	}()
 	env.Progress(fmt.Sprintf("kogen: reviewing (review %d)", in.Number))
 	role := in.Intent.Role
+	if err := designReferenceImageGateNative(in.Intent.Text, role); err != nil {
+		return Result{}, err
+	}
 	pass := in.Evidence.Pass
 	// Only the frozen caller diagnostic follows the authority message here, never the
 	// builder's replay, progress or reasoning.
@@ -521,7 +530,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {
 	}
 	r.sess = Session{
 		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.Rejected, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: true, Repaired: r.sess.Repaired, Seen: pass.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
-		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules,
+		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
 	return r.loop(ctx, nil, "")
@@ -648,6 +657,9 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	if verdict.Dropped != nil {
 		file["dropped"] = verdict.Dropped
 	}
+	if len(verdict.DesignReferences) > 0 {
+		file["design_references"] = verdict.DesignReferences
+	}
 	if err := env.Write(File(n), r.withHistory(file)); err != nil {
 		return Result{}, false, err
 	}
@@ -756,7 +768,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	r.pass = final
 	r.sess = Session{
 		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.RejectedBase, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: r.sess.Reopened, Repaired: true, Seen: final.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
-		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules,
+		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
 	if err := r.save(route.StageReview); err != nil {
@@ -1138,6 +1150,13 @@ func (r *run) converse(ctx context.Context) (Result, error) {
 				if err != nil {
 					return nil, err
 				}
+				if call.Name == "view_image" && out.Typed() {
+					if p, _ := call.Args()["path"].(string); p != "" {
+						if norm, ok := normalizeRepoPath(r.in.Candidate.Root, p); ok && !slices.Contains(r.sess.OpenedImages, norm) {
+							r.sess.OpenedImages = append(r.sess.OpenedImages, norm)
+						}
+					}
+				}
 				// Compare the tool result before attaching unique probe metadata.
 				evidence := out.Cut().Value()
 				tree := r.seenTree()
@@ -1345,7 +1364,7 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str
 	if v, ok := args["refresh_verification"].(bool); !ok || !v {
 		return refuse("it must be the boolean true")
 	}
-	for _, key := range []string{"verdict", "findings", "requirements", "cannot_repair"} {
+	for _, key := range []string{"verdict", "findings", "requirements", "cannot_repair", "design_references"} {
 		if _, present := args[key]; present {
 			return refuse("it is a request, not a verdict; submit it without verdict, findings or requirements")
 		}
@@ -1554,6 +1573,11 @@ func (r *run) validateSubmission(args map[string]any, input []any) (*Verdict, []
 		return nil, nil, 0, err
 	}
 	problems = append(problems, reqProblems...)
+	designRefs, designProblems, err := r.designReferences(args, verdict, input)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	problems = append(problems, designProblems...)
 	if !r.external {
 		unread, err := r.unread(input)
 		if err != nil {
@@ -1618,7 +1642,7 @@ func (r *run) validateSubmission(args map[string]any, input []any) (*Verdict, []
 			r.sess.Listed = append(r.sess.Listed, q.Requirement)
 		}
 	}
-	return &Verdict{Verdict: verdict, CannotRepair: reason, Findings: findings, Dropped: dropped, Requirements: requirements}, nil, 0, nil
+	return &Verdict{Verdict: verdict, CannotRepair: reason, Findings: findings, Dropped: dropped, Requirements: requirements, DesignReferences: designRefs}, nil, 0, nil
 }
 
 // collapseFindings keeps the first of each group of findings with the same path, line, severity

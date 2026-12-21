@@ -16,8 +16,10 @@ var (
 		Failing:          []string{},
 	}
 	_ func(verify.Pass) string = verify.Pass.Results
-	// review.failureIdentities reads the structured stages of a pass.
-	_                               = verify.Acceptance{Problems: []string{}}
+	// review.failureIdentities reads the structured stages of a pass; review/design_reference.go reads kept captures.
+	_                               = verify.Acceptance{Problems: []string{}, Captures: (*verify.AcceptanceCaptures)(nil)}
+	_                               = verify.AcceptanceCaptures{Kept: []verify.KeptCapture{}}
+	_                               = verify.KeptCapture{Name: "", Path: "", SHA256: "", Size: 0, Tree: ""}
 	_                               = verify.CommandResult{Name: "", Status: 0}
 	_                               = verify.MaintainedModelResult{Path: "", Result: verify.ModelResult{}}
 	_ func(verify.ModelResult) bool = verify.ModelResult.Failed

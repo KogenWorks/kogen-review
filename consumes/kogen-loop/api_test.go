@@ -25,6 +25,8 @@ var (
 	_ func(*provider.Client, context.Context, *sys.Session, provider.Request, provider.Observer) (*provider.Response, error) = (*provider.Client).Respond
 	_ func(any) *provider.Digest                                                                                             = provider.Fingerprint
 	_ func(provider.Role) bool                                                                                               = provider.SupportsToolChoice
+	_ func(provider.Role) *provider.Profile                                                                                  = provider.ResolveProfile
+	_                                                                                                                        = func(p provider.Profile) (string, string) { return p.ID, p.Settings.Images }
 
 	// provider.Request fields kogen-review sets.
 	_ = func(r provider.Request) (provider.Role, string, []any, []any, string) {
@@ -71,6 +73,7 @@ var (
 	_ func([]map[string]any) []any                          = tools.Replay
 	_ tools.Output
 	_ func(tools.Output) tools.Output = tools.Output.Cut
+	_ func(tools.Output) bool         = tools.Output.Typed
 	_ func(tools.Output) any          = tools.Output.Value
 	_ tools.Tools
 	_ func(*tools.Tools, tools.Call) (tools.Output, error) = (*tools.Tools).Call

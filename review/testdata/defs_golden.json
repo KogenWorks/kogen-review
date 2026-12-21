@@ -8,6 +8,54 @@
           "description": "Concrete boundary preventing scoped repair; required for changes and included in a blocking finding.",
           "type": "string"
         },
+        "design_references": {
+          "description": "Visual comparison rows for kogen-design-reference entries declared in the approved Intent: required on approve when the Intent declares design references.",
+          "items": {
+            "properties": {
+              "capture_sha256": {
+                "description": "SHA-256 hex digest of the kept acceptance capture of the same name.",
+                "type": "string"
+              },
+              "capture_tree": {
+                "description": "Git tree identity recorded for the kept acceptance capture.",
+                "type": "string"
+              },
+              "differences": {
+                "description": "Plain sentences describing observed differences; empty when same is yes.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "file": {
+                "description": "Declared design reference file path.",
+                "type": "string"
+              },
+              "reference_sha256": {
+                "description": "SHA-256 hex digest of the design reference file as opened.",
+                "type": "string"
+              },
+              "same": {
+                "description": "Whether the built screen matches the design reference under governs.",
+                "enum": [
+                  "yes",
+                  "no"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "reference_sha256",
+              "capture_sha256",
+              "capture_tree",
+              "same",
+              "differences"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "findings": {
           "items": {
             "properties": {

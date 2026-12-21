@@ -129,6 +129,9 @@ func (v *xreview) executorChanged() {
 func (x External) Review(ctx context.Context, in Input, env Env) (res Result, err error) {
 	v := &xreview{in: in, env: env, executor: in.Executor, began: time.Now(), usage: core.ZeroTokens()}
 	defer func() { res.Account = v.account(res, err) }()
+	if err := designReferenceImageGateExternal(in.Intent.Text, x.desc); err != nil {
+		return Result{}, err
+	}
 	pass := in.Evidence.Pass
 	role := in.Intent.Role
 	snap, messages, err := reviewKnowledge(ctx, in.Candidate.Root)

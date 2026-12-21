@@ -297,6 +297,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	if len(lockedCopyDeclarations(in.Intent.Text)) > 0 {
 		authority += "For each explicit kogen-locked-copy obligation, observe the candidate at the specified surface and record what the cited evidence shows, not the approved expectations. Include its requirement row with the observed surface, exact visible copy, accessible role and accessible name together in rendered (surface, copy, role, name).\n\n"
 	}
+	authority += designReferenceMaterialGuidance(in.Intent.Text, pass.Acceptance)
 
 	results := pass.Results()
 	sharedLine, err := sharedTestSupportLine(repo, c.Start, pass.Tree, catalog)

@@ -155,6 +155,26 @@ func submitReviewDef() map[string]any {
 						"required": []any{"requirement", "evidence", "ref", "met"},
 					},
 				},
+				"design_references": map[string]any{
+					"type":        "array",
+					"description": "Visual comparison rows for kogen-design-reference entries declared in the approved Intent: required on approve when the Intent declares design references.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"file":             map[string]any{"type": "string", "description": "Declared design reference file path."},
+							"reference_sha256": map[string]any{"type": "string", "description": "SHA-256 hex digest of the design reference file as opened."},
+							"capture_sha256":   map[string]any{"type": "string", "description": "SHA-256 hex digest of the kept acceptance capture of the same name."},
+							"capture_tree":     map[string]any{"type": "string", "description": "Git tree identity recorded for the kept acceptance capture."},
+							"same":             map[string]any{"type": "string", "enum": []any{"yes", "no"}, "description": "Whether the built screen matches the design reference under governs."},
+							"differences": map[string]any{
+								"type":        "array",
+								"description": "Plain sentences describing observed differences; empty when same is yes.",
+								"items":       str(),
+							},
+						},
+						"required": []any{"file", "reference_sha256", "capture_sha256", "capture_tree", "same", "differences"},
+					},
+				},
 			},
 			"required": []any{},
 		},

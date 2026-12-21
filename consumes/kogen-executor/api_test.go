@@ -77,6 +77,7 @@ var _ = func(
 		_ string = in.Feedback
 
 		_ string = rc.Usage
+		_ bool   = rc.Images
 
 		_ executor.Ending = rr.Ending
 		_ json.RawMessage = rr.Structured

@@ -1127,3 +1127,115 @@ func TestExternalChangesWayOutAfterManyFindingProblems(t *testing.T) {
 		t.Fatalf("allowances: %v", spent)
 	}
 }
+
+// TestExternalReviewDesignReferenceImageGateAndValidation pins External.Review's image-delivery
+// gate and comparison-row validation when the approved Intent declares kogen-design-reference:
+// Images: false stops before starting any executor session with no verdict and a stop error
+// naming the executor and kogen-design-reference; Images: true validates comparison rows and
+// retains them in review-<n>.json; Intents without a block remain unaffected even with Images: false.
+func TestExternalReviewDesignReferenceImageGateAndValidation(t *testing.T) {
+	t.Parallel()
+	const (
+		refFile = "a.png"
+		refSHA  = "1111111111111111111111111111111111111111111111111111111111111111"
+		capSHA  = "2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	block := "\n```kogen-design-reference\n" +
+		`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary screen","capture":"` + refFile + `"}]` + "\n```\n"
+
+	t.Run("Images false stops before starting session", func(t *testing.T) {
+		t.Parallel()
+		in, h := newReview(t)
+		in.Intent.Text += block
+		desc := externalDescriptor()
+		desc.Name = "text-only-executor"
+		desc.RoleCapabilities = map[string]executor.RoleCapabilities{
+			executor.RoleReview: {Images: false},
+		}
+		x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"approve","findings":[]}`)}}
+		res, err := review.NewExternal(x, desc, 4).Review(context.Background(), in, h)
+		se := wantError(t, "images-unsupported", err, "candidate", "review_images_unsupported")
+		eq(t, "verdict", res.Record.Verdict, "")
+		eq(t, "executor starts", x.starts, 0)
+		if !strings.Contains(se.Detail, "text-only-executor") || !strings.Contains(se.Detail, "kogen-design-reference") {
+			t.Errorf("got detail %q, want executor name and kogen-design-reference", se.Detail)
+		}
+	})
+
+	t.Run("Images true validates comparison rows and records difference", func(t *testing.T) {
+		t.Parallel()
+		in, h := newReview(t)
+		in.Intent.Text += block
+		in.Evidence.Pass.Acceptance = &verify.Acceptance{
+			Status: 0,
+			Captures: &verify.AcceptanceCaptures{
+				Kept: []verify.KeptCapture{{
+					Name:   refFile,
+					Path:   ".kogen/local/runs/run/captures/a.png",
+					SHA256: capSHA,
+					Size:   10,
+					Tree:   in.Evidence.Pass.Tree,
+				}},
+			},
+		}
+		desc := externalDescriptor()
+		desc.RoleCapabilities = map[string]executor.RoleCapabilities{
+			executor.RoleReview: {Images: true},
+		}
+		valid := fmt.Sprintf(`{"verdict":"approve","findings":[],"design_references":[{"file":%q,"reference_sha256":%q,"capture_sha256":%q,"capture_tree":%q,"same":"no","differences":["Button spacing is tighter."]}]}`,
+			refFile, refSHA, capSHA, in.Evidence.Pass.Tree)
+		x := &fakeExecutor{t: t, results: []executor.RoundResult{
+			structured(`{"verdict":"approve","findings":[]}`),
+			structured(valid),
+		}}
+		res, err := review.NewExternal(x, desc, 4).Review(context.Background(), in, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, "verdict", res.Record.Verdict, "approve")
+		eq(t, "rounds", len(x.inputs), 2)
+		if !strings.Contains(x.inputs[1].Feedback, refFile) {
+			t.Errorf("got feedback %q, want it to name %q", x.inputs[1].Feedback, refFile)
+		}
+		raw, err := os.ReadFile(filepath.Join(h.dir, review.File(1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec struct {
+			DesignReferences []review.DesignReference `json:"design_references"`
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		deepEq(t, "recorded design_references", rec.DesignReferences, []review.DesignReference{{
+			File:            refFile,
+			ReferenceSHA256: refSHA,
+			CaptureSHA256:   capSHA,
+			CaptureTree:     in.Evidence.Pass.Tree,
+			Same:            "no",
+			Differences:     []string{"Button spacing is tighter."},
+		}})
+	})
+
+	t.Run("Images false without block approves unchanged", func(t *testing.T) {
+		t.Parallel()
+		in, h := newReview(t)
+		desc := externalDescriptor()
+		desc.RoleCapabilities = map[string]executor.RoleCapabilities{
+			executor.RoleReview: {Images: false},
+		}
+		x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"approve","findings":[]}`)}}
+		res, err := review.NewExternal(x, desc, 4).Review(context.Background(), in, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, "verdict", res.Record.Verdict, "approve")
+		raw, err := os.ReadFile(filepath.Join(h.dir, review.File(1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "design_references") {
+			t.Errorf("review record without block unexpectedly contains design_references: %s", raw)
+		}
+	})
+}
