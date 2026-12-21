@@ -1,0 +1,74 @@
+{
+  "correct": {
+    "files": {
+      "review/account.go": {
+        "patch": "--- a/review/account.go\n+++ b/review/account.go\n@@ -168,3 +168,16 @@ func (v *xreview) account(res Result, err error) *Account {\n \tspent := Spend{Requests: v.rounds, Input: clone(u.Input), Cached: clone(u.Cached), Output: clone(u.Output), WallMS: time.Since(v.began).Milliseconds()}\n \treturn newAccount(v.in, spent, v.repairs, effectOf(v.in.Candidate, v.in.Evidence.Pass.Tree, res, err, v.defects))\n }\n+\n+// accountEvent is the review_account run-log event built from an already-computed Account.\n+func accountEvent(review int, a *Account) map[string]any {\n+\treturn map[string]any{\n+\t\t\"event\":         \"review_account\",\n+\t\t\"review\":        review,\n+\t\t\"spend\":         a.Review,\n+\t\t\"attempt\":       a.Attempt,\n+\t\t\"share\":         a.Share,\n+\t\t\"repair_rounds\": a.RepairRounds,\n+\t\t\"effect\":        a.Effect,\n+\t}\n+}\n"
+      },
+      "review/independent.go": {
+        "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -295,7 +295,10 @@ func reviewTools(t *tools.Tools) []any {\n // Review starts the review of a green pass (REV-1): the material and the conversation.\n func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, err error) {\n \tr := &run{in: in, env: env, began: time.Now(), first: in.Evidence.Pass.Tree, sess: Session{Usage: core.ZeroTokens()}}\n-\tdefer func() { res.Account = r.account(res, err) }()\n+\tdefer func() {\n+\t\tres.Account = r.account(res, err)\n+\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t}()\n \tenv.Progress(fmt.Sprintf(\"kogen: reviewing (review %d)\", in.Number))\n \trole := in.Intent.Role\n \tpass := in.Evidence.Pass\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "skips event on error and invalid",
+      "scenario": "A review ended by an invalid verdict emits one review_account event without review-1.json",
+      "step": "And review-account-is-recorded: the run emitted 1 \"review_account\" event",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -297,7 +297,9 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e\n \tr := &run{in: in, env: env, began: time.Now(), first: in.Evidence.Pass.Tree, sess: Session{Usage: core.ZeroTokens()}}\n \tdefer func() {\n \t\tres.Account = r.account(res, err)\n-\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\tif err == nil {\n+\t\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\t}\n \t}()\n \tenv.Progress(fmt.Sprintf(\"kogen: reviewing (review %d)\", in.Number))\n \trole := in.Intent.Role\n"
+        }
+      }
+    },
+    {
+      "name": "skips event on non-invalid error",
+      "scenario": "A review stopped by an error emits one review_account event with spend and effect so far",
+      "step": "And review-account-is-recorded: the run emitted 1 \"review_account\" event",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -297,7 +297,9 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e\n \tr := &run{in: in, env: env, began: time.Now(), first: in.Evidence.Pass.Tree, sess: Session{Usage: core.ZeroTokens()}}\n \tdefer func() {\n \t\tres.Account = r.account(res, err)\n-\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\tif err == nil || res.Invalid != nil {\n+\t\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\t}\n \t}()\n \tenv.Progress(fmt.Sprintf(\"kogen: reviewing (review %d)\", in.Number))\n \trole := in.Intent.Role\n"
+        }
+      }
+    },
+    {
+      "name": "skips event on changes verdict",
+      "scenario": "A blocking changes verdict emits one review_account event with its blocker effect",
+      "step": "And review-account-is-recorded: the run emitted 1 \"review_account\" event",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -297,7 +297,9 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e\n \tr := &run{in: in, env: env, began: time.Now(), first: in.Evidence.Pass.Tree, sess: Session{Usage: core.ZeroTokens()}}\n \tdefer func() {\n \t\tres.Account = r.account(res, err)\n-\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\tif res.Record.Verdict != \"changes\" {\n+\t\t\tenv.Event(accountEvent(in.Number, res.Account))\n+\t\t}\n \t}()\n \tenv.Progress(fmt.Sprintf(\"kogen: reviewing (review %d)\", in.Number))\n \trole := in.Intent.Role\n"
+        }
+      }
+    },
+    {
+      "name": "hardcodes review number to 1",
+      "scenario": "Two reviews in one run emit two review_account events numbered 1 and 2",
+      "step": "And review-account-is-recorded: review_account event 2 matches review 2 Result.Account across spend, attempt, share, repair_rounds and effect",
+      "files": {
+        "review/account.go": {
+          "patch": "--- a/review/account.go\n+++ b/review/account.go\n@@ -173,7 +173,7 @@ func (v *xreview) account(res Result, err error) *Account {\n func accountEvent(review int, a *Account) map[string]any {\n \treturn map[string]any{\n \t\t\"event\":         \"review_account\",\n-\t\t\"review\":        review,\n+\t\t\"review\":        1,\n \t\t\"spend\":         a.Review,\n \t\t\"attempt\":       a.Attempt,\n \t\t\"share\":         a.Share,\n"
+        }
+      }
+    },
+    {
+      "name": "zeroes repair_rounds in event",
+      "scenario": "An approval after one repair round emits one review_account event with its spend and effect",
+      "step": "And review-account-is-recorded: review_account event 1 has review 1, repair_rounds 1, files_changed 2, lines_added 30 and lines_deleted 5",
+      "files": {
+        "review/account.go": {
+          "patch": "--- a/review/account.go\n+++ b/review/account.go\n@@ -177,7 +177,7 @@ func accountEvent(review int, a *Account) map[string]any {\n \t\t\"spend\":         a.Review,\n \t\t\"attempt\":       a.Attempt,\n \t\t\"share\":         a.Share,\n-\t\t\"repair_rounds\": a.RepairRounds,\n+\t\t\"repair_rounds\": 0,\n \t\t\"effect\":        a.Effect,\n \t}\n }\n"
+        }
+      }
+    },
+    {
+      "name": "zeroes spend requests in event",
+      "scenario": "An approval after one repair round emits one review_account event with its spend and effect",
+      "step": "And review-account-is-recorded: review_account event 1 has review 1, spend requests 2, input 3000, cached 1000, output 300 and wall_ms equal to review 1 Result.Account",
+      "files": {
+        "review/account.go": {
+          "patch": "--- a/review/account.go\n+++ b/review/account.go\n@@ -171,10 +171,12 @@ func (v *xreview) account(res Result, err error) *Account {\n \n // accountEvent is the review_account run-log event built from an already-computed Account.\n func accountEvent(review int, a *Account) map[string]any {\n+\tspend := a.Review\n+\tspend.Requests = 0\n \treturn map[string]any{\n \t\t\"event\":         \"review_account\",\n \t\t\"review\":        review,\n-\t\t\"spend\":         a.Review,\n+\t\t\"spend\":         spend,\n \t\t\"attempt\":       a.Attempt,\n \t\t\"share\":         a.Share,\n"
+        }
+      }
+    }
+  ]
+}

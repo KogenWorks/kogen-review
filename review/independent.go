@@ -295,7 +295,18 @@ func reviewTools(t *tools.Tools) []any {
 // Review starts the review of a green pass (REV-1): the material and the conversation.
 func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, err error) {
 	r := &run{in: in, env: env, began: time.Now(), first: in.Evidence.Pass.Tree, sess: Session{Usage: core.ZeroTokens()}}
-	defer func() { res.Account = r.account(res, err) }()
+	defer func() {
+		res.Account = r.account(res, err)
+		env.Event(map[string]any{
+			"event":         "review_account",
+			"review":        in.Number,
+			"spend":         res.Account.Review,
+			"attempt":       res.Account.Attempt,
+			"share":         res.Account.Share,
+			"repair_rounds": res.Account.RepairRounds,
+			"effect":        res.Account.Effect,
+		})
+	}()
 	env.Progress(fmt.Sprintf("kogen: reviewing (review %d)", in.Number))
 	role := in.Intent.Role
 	pass := in.Evidence.Pass
