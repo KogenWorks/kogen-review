@@ -168,3 +168,53 @@ func TestTheChangedAfterDeliveryLineNamesTheChangedPaths(t *testing.T) {
 		})
 	}
 }
+
+// A long line changed after delivery is returned by its pieces; every changed path is still
+// listed and the other paths keep their line diff.
+func TestTheChangedAfterDeliverySectionShowsALongLineByItsPieces(t *testing.T) {
+	long := catalogLine(3000) + "\n"
+	r := newEdgeRepo(t)
+	r.write("catalog.json", long)
+	r.write("notes.txt", "first\n")
+	start := r.commit("start", nil)
+	seen := r.git("rev-parse", "HEAD^{tree}")
+	r.write("catalog.json", strings.Replace(long, `"k900":900`, `"k900":901`, 1))
+	r.write("notes.txt", "second\n")
+	r.commit("later", nil)
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start}
+
+	got, paths, err := deliverySection(c, seen, r.git("rev-parse", "HEAD^{tree}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"catalog.json", "notes.txt"}; !slices.Equal(paths, want) {
+		t.Errorf("paths: got %q, want %q", paths, want)
+	}
+	wantContains(t, got, "Kogen tool calls: catalog.json, notes.txt.\n",
+		"\n\n"+shortenedNotice+"diff --git a/catalog.json ", "\n-\"k900\":900\n+\"k900\":901\n",
+		"\ndiff --git a/notes.txt ", "\n-first\n+second\n")
+	if strings.Count(got, shortenedNotice) != 1 || len(got) >= 5000 {
+		t.Errorf("section: got %d notices and %d bytes, want 1 and under 5000", strings.Count(got, shortenedNotice), len(got))
+	}
+}
+
+// A path without a hunk, such as a binary file, keeps its own block: the notice opens the block of
+// the path with the shortened hunk after it.
+func TestTheShortenedNoticeOpensItsOwnBlockAfterAPathWithoutAHunk(t *testing.T) {
+	long := catalogLine(3000) + "\n"
+	r := newEdgeRepo(t)
+	r.write("a.bin", "\x00first")
+	r.write("catalog.json", long)
+	start := r.commit("start", nil)
+	seen := r.git("rev-parse", "HEAD^{tree}")
+	r.write("a.bin", "\x00second")
+	r.write("catalog.json", strings.Replace(long, `"k900":900`, `"k900":901`, 1))
+	r.commit("later", nil)
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start}
+
+	got, _, err := deliverySection(c, seen, r.git("rev-parse", "HEAD^{tree}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, got, "\n\ndiff --git a/a.bin ", " differ\n"+shortenedNotice+"diff --git a/catalog.json ")
+}

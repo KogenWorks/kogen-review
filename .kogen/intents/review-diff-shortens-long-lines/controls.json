@@ -1,0 +1,85 @@
+{
+ "correct": {
+  "files": {
+   "review/long_lines.go": "package review\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n\t\"unicode/utf8\"\n\n\t\"github.com/KogenAI/kogen-coordinator/git\"\n)\n\nconst (\n\t// longLineBytes is the longest line a hunk may hold and still be shown as its line diff.\n\tlongLineBytes = 4096\n\t// keptBytes is the most unchanged text kept next to a change of a shortened hunk.\n\tkeptBytes = 200\n\t// wordPattern splits a line at brackets, commas and semicolons and drops no byte of it.\n\twordPattern = `[^][(){},;]+|[][(){},;]`\n\t// shortenedNotice opens the block of a path with a shortened hunk.\n\tshortenedNotice = \"Long unchanged text in this diff is shortened and the checkout holds the full text; in a shortened hunk every piece stands on its own line and a line with only ~ is a line end.\\n\"\n)\n\n// changeDiff is the diff of paths between two trees: the line diff, and shown, the same diff with\n// every hunk that has a longer line than longLineBytes shown by its pieces. origin is the old path\n// of a renamed path, otherwise empty.\nfunc changeDiff(repo *git.Repo, start, tree, origin string, paths []string) (line, shown string, err error) {\n\targs := []string{\"diff\", \"--no-color\", \"--no-ext-diff\", \"--no-textconv\", \"--word-diff=porcelain\", \"--word-diff-regex=\" + wordPattern}\n\tif origin != \"\" {\n\t\tline, err = renameDiff(repo, start, tree, origin, paths[0])\n\t\targs, paths = append(args, \"-M\"), append([]string{origin}, paths...)\n\t} else {\n\t\tline, err = repo.Diff(start, tree, paths)\n\t\targs = append(args, \"--no-renames\")\n\t}\n\tif err != nil || !hasLongLine(line) {\n\t\treturn line, line, err\n\t}\n\targs = append(args, start, tree, \"--\")\n\tfor _, p := range paths {\n\t\targs = append(args, \":(literal)\"+p)\n\t}\n\twords, err := repo.OK(args...)\n\tif err != nil {\n\t\treturn \"\", \"\", err\n\t}\n\treturn line, shortenedDiff(line, words), nil\n}\n\n// hasLongLine reports whether a line of diff, without its sign, is longer than longLineBytes.\nfunc hasLongLine(diff string) bool {\n\tfor l := range strings.Lines(diff) {\n\t\tif len(strings.TrimSuffix(l, \"\\n\")) > 1+longLineBytes {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\n// shortenedDiff is the line diff with its long hunks shown by the pieces of words, the word diff\n// of the same change: both have the same blocks and hunks in the same order.\nfunc shortenedDiff(line, words string) string {\n\tblocks, wordBlocks := splitAt(line, \"diff --git \"), splitAt(words, \"diff --git \")\n\tif len(blocks) != len(wordBlocks) {\n\t\treturn line\n\t}\n\tvar out strings.Builder\n\tfor i, block := range blocks {\n\t\thunks, wordHunks := splitAt(block, \"@@ \"), splitAt(wordBlocks[i], \"@@ \")\n\t\tif len(hunks) != len(wordHunks) {\n\t\t\tout.WriteString(block)\n\t\t\tcontinue\n\t\t}\n\t\tshortened := false\n\t\tfor j := 1; j < len(hunks); j++ {\n\t\t\tif short, ok := shortenedHunk(hunks[j], wordHunks[j]); ok {\n\t\t\t\thunks[j], shortened = short, true\n\t\t\t}\n\t\t}\n\t\tif shortened {\n\t\t\tout.WriteString(shortenedNotice)\n\t\t}\n\t\tout.WriteString(strings.Join(hunks, \"\"))\n\t}\n\treturn out.String()\n}\n\n// splitAt cuts text before every line that starts with prefix; the first element is what precedes\n// the first such line.\nfunc splitAt(text, prefix string) []string {\n\tvar out []string\n\tfrom, at := 0, 0\n\tfor l := range strings.Lines(text) {\n\t\tif strings.HasPrefix(l, prefix) {\n\t\t\tout = append(out, text[from:at])\n\t\t\tfrom = at\n\t\t}\n\t\tat += len(l)\n\t}\n\treturn append(out, text[from:])\n}\n\n// shortenedHunk is the hunk line shown by the pieces of words. It is not ok when the hunk has no\n// long line, when the pieces do not give back both texts of the hunk with their line ends, or when\n// the result is not smaller.\nfunc shortenedHunk(line, words string) (string, bool) {\n\theader, body, _ := strings.Cut(line, \"\\n\")\n\tif !hasLongLine(body) {\n\t\treturn \"\", false\n\t}\n\tvar before, after, notes strings.Builder\n\tsides := map[byte]string{'-': \" (removed side)\", '+': \" (added side)\"}\n\tlast := byte(' ')\n\tfor l := range strings.Lines(body) {\n\t\tswitch l[0] {\n\t\tcase ' ':\n\t\t\tbefore.WriteString(l[1:])\n\t\t\tafter.WriteString(l[1:])\n\t\tcase '-':\n\t\t\tbefore.WriteString(l[1:])\n\t\tcase '+':\n\t\t\tafter.WriteString(l[1:])\n\t\tcase '\\\\':\n\t\t\tnotes.WriteString(strings.TrimSuffix(l, \"\\n\") + sides[last] + \"\\n\")\n\t\tdefault:\n\t\t\treturn \"\", false\n\t\t}\n\t\tlast = l[0]\n\t}\n\tvar oldText, newText, shown strings.Builder\n\tshown.WriteString(header + \"\\n\")\n\t_, body, _ = strings.Cut(words, \"\\n\")\n\tpieces := strings.Split(strings.TrimSuffix(body, \"\\n\"), \"\\n\")\n\tfor i, p := range pieces {\n\t\tif p == \"\" {\n\t\t\treturn \"\", false\n\t\t}\n\t\ttext := p[1:]\n\t\tswitch p[0] {\n\t\tcase '~':\n\t\t\toldText.WriteString(\"\\n\")\n\t\t\tnewText.WriteString(\"\\n\")\n\t\tcase '-':\n\t\t\toldText.WriteString(text)\n\t\tcase '+':\n\t\t\tnewText.WriteString(text)\n\t\tdefault:\n\t\t\toldText.WriteString(text)\n\t\t\tnewText.WriteString(text)\n\t\t\tfirst := i == 0 || pieces[i-1] == \"~\"\n\t\t\tend := i == len(pieces)-1 || pieces[i+1] == \"~\"\n\t\t\ttext = shortenedText(text, !first || end, first || !end)\n\t\t}\n\t\tshown.WriteString(p[:1] + text + \"\\n\")\n\t}\n\tshown.WriteString(notes.String())\n\tif oldText.String() != before.String() || newText.String() != after.String() || shown.Len() >= len(line) {\n\t\treturn \"\", false\n\t}\n\treturn shown.String(), true\n}\n\n// shortenedText is unchanged text with at most keptBytes of its head and of its tail, each kept\n// only when asked for, and the number of bytes left out.\nfunc shortenedText(text string, head, tail bool) string {\n\tfrom, to := 0, len(text)\n\tif head {\n\t\tfrom = keptBytes\n\t}\n\tif tail {\n\t\tto -= keptBytes\n\t}\n\tif from >= to {\n\t\treturn text\n\t}\n\tfor from > 0 && !utf8.RuneStart(text[from]) {\n\t\tfrom--\n\t}\n\tfor to < len(text) && !utf8.RuneStart(text[to]) {\n\t\tto++\n\t}\n\treturn fmt.Sprintf(\"%s...[%d bytes left out]...%s\", text[:from], to-from, text[to:])\n}\n",
+   "review/material.go": {
+    "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -189,12 +189,11 @@\n \t\t\told, wasThere = original[origin], true\n \t\t}\n \t\tif wasThere {\n-\t\t\tvar d string\n+\t\t\tfrom := \"\"\n \t\t\tif isRename {\n-\t\t\t\td, err = renameDiff(repo, c.Start, pass.Tree, origin, p)\n-\t\t\t} else {\n-\t\t\t\td, err = repo.Diff(c.Start, pass.Tree, []string{p})\n-\t\t\t}\n+\t\t\t\tfrom = origin\n+\t\t\t}\n+\t\t\t_, d, err := changeDiff(repo, c.Start, pass.Tree, from, []string{p})\n \t\t\tif err != nil {\n \t\t\t\treturn MaterialSet{}, err\n \t\t\t}\n@@ -571,13 +570,11 @@\n \t\t\t\tranges = append(ranges, MaterialHunkRange{Path: path, Kind: \"file\", First: 1, Last: n})\n \t\t\t}\n \t\tcase \"changed\", \"deleted\":\n-\t\t\tvar diff string\n-\t\t\tvar err error\n+\t\t\tfrom := \"\"\n \t\t\tif f[\"rename\"] == true {\n-\t\t\t\tdiff, err = renameDiff(repo, start, tree, f[\"origin\"].(string), path)\n-\t\t\t} else {\n-\t\t\t\tdiff, err = repo.Diff(start, tree, []string{path})\n-\t\t\t}\n+\t\t\t\tfrom = f[\"origin\"].(string)\n+\t\t\t}\n+\t\t\tline, diff, err := changeDiff(repo, start, tree, from, []string{path})\n \t\t\tif err != nil {\n \t\t\t\treturn nil, nil, nil, err\n \t\t\t}\n@@ -586,13 +583,19 @@\n \t\t\t\tsegments = append(segments, MaterialSegment{Path: path, Kind: \"diff\", Start: cursor + at, End: cursor + at + len(diff)})\n \t\t\t\tcursor += at + len(diff)\n \t\t\t}\n-\t\t\tlines := strings.Split(diff, \"\\n\")\n-\t\t\ttotal := len(lines)\n-\t\t\tif strings.HasSuffix(diff, \"\\n\") {\n-\t\t\t\ttotal--\n-\t\t\t}\n-\t\t\topen := -1\n-\t\t\tfor n, line := range lines[:total] {\n+\t\t\t// The ranges are lines of the shown diff, the counts those of the line diff.\n+\t\t\ttotal, open := strings.Count(diff, \"\\n\"), -1\n+\t\t\tfor n, line := range strings.Split(diff, \"\\n\") {\n+\t\t\t\tif hunkRe.MatchString(line) {\n+\t\t\t\t\tif open >= 0 {\n+\t\t\t\t\t\tranges[open].Last = n\n+\t\t\t\t\t}\n+\t\t\t\t\tranges = append(ranges, MaterialHunkRange{Path: path, Kind: \"diff\", First: n + 1, Last: total})\n+\t\t\t\t\topen = len(ranges) - 1\n+\t\t\t\t}\n+\t\t\t}\n+\t\t\topen = -1\n+\t\t\tfor n, line := range strings.Split(line, \"\\n\") {\n \t\t\t\tif m := hunkRe.FindStringSubmatch(line); m != nil {\n \t\t\t\t\tnum := func(s string, def int) int {\n \t\t\t\t\t\tif s == \"\" {\n@@ -602,12 +605,7 @@\n \t\t\t\t\t\treturn n\n \t\t\t\t\t}\n \t\t\t\t\tnewStart, newCount := num(m[3], 0), num(m[4], 1)\n-\t\t\t\t\tif open >= 0 {\n-\t\t\t\t\t\tranges[open].Last = n\n-\t\t\t\t\t}\n-\t\t\t\t\tranges = append(ranges, MaterialHunkRange{Path: path, Kind: \"diff\", First: n + 1, Last: total})\n-\t\t\t\t\topen = len(ranges) - 1\n-\n+\t\t\t\t\topen = n\n \t\t\t\t\thunks = append(hunks, map[string]any{\n \t\t\t\t\t\t\"old_start\": num(m[1], 0), \"old_count\": num(m[2], 1), \"new_start\": newStart, \"new_count\": newCount,\n \t\t\t\t\t\t\"header\": m[0],\n"
+   },
+   "review/independent.go": {
+    "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -592,7 +592,7 @@\n \tif err != nil {\n \t\treturn \"\", nil, err\n \t}\n-\tdiff, err := c.Repo.Diff(seen, now, paths)\n+\t_, diff, err := changeDiff(c.Repo, seen, now, \"\", paths)\n \tif err != nil {\n \t\treturn \"\", nil, err\n \t}\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "the pieces are used although they lose a line end",
+   "scenario": "Joined lines in the hunk of a long line stay the line diff",
+   "step": "Then review-diff-shortens-long-lines: the source holds the lines \"-// disabled; ⏎ -revoke(); ⏎ +// disabled;revoke();\" in this order",
+   "files": {
+    "review/long_lines.go": {
+     "patch": "--- a/review/long_lines.go\n+++ b/review/long_lines.go\n@@ -152,7 +152,7 @@\n \t\tshown.WriteString(p[:1] + text + \"\\n\")\n \t}\n \tshown.WriteString(notes.String())\n-\tif oldText.String() != before.String() || newText.String() != after.String() || shown.Len() >= len(line) {\n+\tif shown.Len() >= len(line) {\n \t\treturn \"\", false\n \t}\n \treturn shown.String(), true\n"
+    }
+   }
+  },
+  {
+   "name": "every hunk of a file with a long line is shown by its pieces",
+   "scenario": "Another hunk of the same file stays byte for byte the line diff",
+   "step": "Then review-diff-shortens-long-lines: the source holds the last hunk of the line diff of \"app.js\" byte for byte",
+   "files": {
+    "review/long_lines.go": {
+     "patch": "--- a/review/long_lines.go\n+++ b/review/long_lines.go\n@@ -103,10 +103,7 @@\n // the result is not smaller.\n func shortenedHunk(line, words string) (string, bool) {\n \theader, body, _ := strings.Cut(line, \"\\n\")\n-\tif !hasLongLine(body) {\n-\t\treturn \"\", false\n-\t}\n-\tvar before, after, notes strings.Builder\n+\t\tvar before, after, notes strings.Builder\n \tsides := map[byte]string{'-': \" (removed side)\", '+': \" (added side)\"}\n \tlast := byte(' ')\n \tfor l := range strings.Lines(body) {\n"
+    }
+   }
+  },
+  {
+   "name": "a removed or added final newline is not stated",
+   "scenario": "The change also adds a final newline",
+   "step": "And review-diff-shortens-long-lines: the source states that only the \"removed\" side had no newline at its end",
+   "files": {
+    "review/long_lines.go": {
+     "patch": "--- a/review/long_lines.go\n+++ b/review/long_lines.go\n@@ -151,7 +151,6 @@\n \t\t}\n \t\tshown.WriteString(p[:1] + text + \"\\n\")\n \t}\n-\tshown.WriteString(notes.String())\n \tif oldText.String() != before.String() || newText.String() != after.String() || shown.Len() >= len(line) {\n \t\treturn \"\", false\n \t}\n"
+    }
+   }
+  },
+  {
+   "name": "the text left out has no number of bytes",
+   "scenario": "Two changed entries far apart",
+   "step": "And review-diff-shortens-long-lines: between the changed entries '\"k900\":900' and '\"k2100\":2100' the source keeps the first 200 and the last 200 bytes of the unchanged text and says that 14990 bytes are left out",
+   "files": {
+    "review/long_lines.go": {
+     "patch": "--- a/review/long_lines.go\n+++ b/review/long_lines.go\n@@ -177,5 +177,5 @@\n \tfor to < len(text) && !utf8.RuneStart(text[to]) {\n \t\tto++\n \t}\n-\treturn fmt.Sprintf(\"%s...[%d bytes left out]...%s\", text[:from], to-from, text[to:])\n+\treturn fmt.Sprintf(\"%s...%s\", text[:from], text[to:])\n }\n"
+    }
+   }
+  },
+  {
+   "name": "pieces that are not smaller replace the line diff",
+   "scenario": "Hunks that pieces do not make smaller stay the line diff",
+   "step": "And review-diff-shortens-long-lines: the block of \"words.txt\" is the line diff byte for byte",
+   "files": {
+    "review/long_lines.go": {
+     "patch": "--- a/review/long_lines.go\n+++ b/review/long_lines.go\n@@ -152,7 +152,7 @@\n \t\tshown.WriteString(p[:1] + text + \"\\n\")\n \t}\n \tshown.WriteString(notes.String())\n-\tif oldText.String() != before.String() || newText.String() != after.String() || shown.Len() >= len(line) {\n+\tif oldText.String() != before.String() || newText.String() != after.String() {\n \t\treturn \"\", false\n \t}\n \treturn shown.String(), true\n"
+    }
+   }
+  },
+  {
+   "name": "the parts look for the line diff of a path",
+   "scenario": "A review cut into parts still finds the block of every path",
+   "step": "And review-diff-shortens-long-lines: the block of each file is whole in exactly one part",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -574,7 +574,8 @@\n \t\t\tif f[\"rename\"] == true {\n \t\t\t\tfrom = f[\"origin\"].(string)\n \t\t\t}\n-\t\t\tline, diff, err := changeDiff(repo, start, tree, from, []string{path})\n+\t\t\tline, _, err := changeDiff(repo, start, tree, from, []string{path})\n+\t\t\tdiff := line\n \t\t\tif err != nil {\n \t\t\t\treturn nil, nil, nil, err\n \t\t\t}\n"
+    }
+   }
+  },
+  {
+   "name": "the changes after delivery are the line diff",
+   "scenario": "Changes made after delivery are shown by the same rule",
+   "step": "And review-diff-shortens-long-lines: the returned section holds the lines '-\"k900\":900' and '+\"k900\":901'",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -592,7 +592,7 @@\n \tif err != nil {\n \t\treturn \"\", nil, err\n \t}\n-\t_, diff, err := changeDiff(c.Repo, seen, now, \"\", paths)\n+\tdiff, _, err := changeDiff(c.Repo, seen, now, \"\", paths)\n \tif err != nil {\n \t\treturn \"\", nil, err\n \t}\n"
+    }
+   }
+  }
+ ]
+}

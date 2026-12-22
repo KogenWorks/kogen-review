@@ -25,7 +25,8 @@ import (
 //
 // The authority (the Intent, its feature and model, the README, the testing rules, the
 // protection and the configured commands) is always delivered verbatim. The candidate's source
-// (the check results, the diff of existing and deleted paths against the start HEAD and the
+// (the check results, the diff of existing and deleted paths against the start HEAD, with a hunk
+// that has a long line shown by its pieces (shorten.go), and the
 // complete text of added files) goes inline in the opening message when the
 // whole request fits the caller's working window (Env.Prepare); otherwise it moves to pinned
 // parts there. An external review whose complete prompt does not fit one session reviews the
@@ -189,16 +190,15 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			old, wasThere = original[origin], true
 		}
 		if wasThere {
-			var d string
+			paths := []string{p}
 			if isRename {
-				d, err = renameDiff(repo, c.Start, pass.Tree, origin, p)
-			} else {
-				d, err = repo.Diff(c.Start, pass.Tree, []string{p})
+				paths = []string{origin, p}
 			}
+			_, d, err := shownDiff(repo, c.Start, pass.Tree, isRename, paths...)
 			if err != nil {
 				return MaterialSet{}, err
 			}
-			blocks = append(blocks, diffBlock{file: len(catalog), text: strings.ToValidUTF8(d, "�")})
+			blocks = append(blocks, diffBlock{file: len(catalog), text: d})
 		}
 		entry, isThere := current[p]
 		tree, at := c.Start, old
@@ -529,10 +529,6 @@ func normalizePackageVersions(name, text string) string {
 	return text
 }
 
-func renameDiff(repo *git.Repo, start, tree, origin, dest string) (string, error) {
-	return repo.OK("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", start, tree, "--", ":(literal)"+origin, ":(literal)"+dest)
-}
-
 var hunkRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 // materialManifestAt is, for each catalog entry, its diff stat and hunks (from the diff against
@@ -571,17 +567,14 @@ func materialManifestAt(repo *git.Repo, start, tree string, catalog []map[string
 				ranges = append(ranges, MaterialHunkRange{Path: path, Kind: "file", First: 1, Last: n})
 			}
 		case "changed", "deleted":
-			var diff string
-			var err error
+			paths := []string{path}
 			if f["rename"] == true {
-				diff, err = renameDiff(repo, start, tree, f["origin"].(string), path)
-			} else {
-				diff, err = repo.Diff(start, tree, []string{path})
+				paths = []string{f["origin"].(string), path}
 			}
+			lineDiff, diff, err := shownDiff(repo, start, tree, f["rename"] == true, paths...)
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			diff = strings.ToValidUTF8(diff, "�")
 			if at := strings.Index(source[cursor:], diff); diff != "" && at >= 0 {
 				segments = append(segments, MaterialSegment{Path: path, Kind: "diff", Start: cursor + at, End: cursor + at + len(diff)})
 				cursor += at + len(diff)
@@ -612,10 +605,15 @@ func materialManifestAt(repo *git.Repo, start, tree string, catalog []map[string
 						"old_start": num(m[1], 0), "old_count": num(m[2], 1), "new_start": newStart, "new_count": newCount,
 						"header": m[0],
 					})
-					continue
 				}
+			}
+			// The line counts are those of the line diff, not of the pieces shown for it.
+			inHunk := false
+			for _, line := range strings.Split(lineDiff, "\n") {
 				switch {
-				case open < 0:
+				case hunkRe.MatchString(line):
+					inHunk = true
+				case !inHunk:
 				case strings.HasPrefix(line, "+"):
 					stat["added"] = stat["added"].(int) + 1
 				case strings.HasPrefix(line, "-"):
@@ -642,7 +640,7 @@ func materialManifestAt(repo *git.Repo, start, tree string, catalog []map[string
 const partsHeading = "# Full text of every added file"
 
 // materialBlocks locates each changed path's material in the parts source: its block in the diff
-// (from its `diff --git` line to the next block or the end of the diff) and its `--- <path>`
+// (from its `diff --git` line, or the notice before it, to the next block or the end of the diff) and its `--- <path>`
 // heading with its full text (to the next heading or the end), in source order.
 func materialBlocks(c Candidate, tree string, m MaterialSet) ([]MaterialSegment, error) {
 	_, segments, _, err := materialManifestAt(c.Repo, c.Start, tree, m.Files, m.PartsTexts, m.PartsSource, partsHeading)

@@ -582,7 +582,7 @@ func (r *run) listedBlock() string {
 }
 
 // deliverySection tells the reviewer that the candidate changed after its contents were
-// delivered, with the exact diff against the seen tree. It is empty when the trees are equal.
+// delivered, with the diff against the seen tree, shown as the review source shows one. It is empty when the trees are equal.
 // It also returns the changed paths it computed.
 func deliverySection(c Candidate, seen, now string) (string, []string, error) {
 	if seen == now {
@@ -592,13 +592,13 @@ func deliverySection(c Candidate, seen, now string) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	diff, err := c.Repo.Diff(seen, now, paths)
+	_, diff, err := shownDiff(c.Repo, seen, now, false, paths...)
 	if err != nil {
 		return "", nil, err
 	}
 	return "Your verdict was not applied: the candidate changed after its contents were delivered to you, other than through your own Kogen tool calls: " +
 		strings.Join(paths, ", ") + ".\nThe exact diff of these changes against the contents delivered to you:\n\n" +
-		strings.ToValidUTF8(diff, "�") + "\n", paths, nil
+		diff + "\n", paths, nil
 }
 
 // namedPaths lists at most five changed paths, then how many more there are.
