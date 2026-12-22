@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,8 +102,8 @@ func TestMaterialRenameCopyAndHunkLocations(t *testing.T) {
 }
 
 // sharedSupportMaterial is the material of a candidate that rewrites the files of start (path to
-// text) with candidate (a nil text deletes the path).
-func sharedSupportMaterial(t *testing.T, start, candidate map[string]string) MaterialSet {
+// text) with candidate (a nil text deletes the path), under the protected baseline protected.
+func sharedSupportMaterial(t *testing.T, start, candidate map[string]string, protected ...string) MaterialSet {
 	t.Helper()
 	root := t.TempDir()
 	run := func(args ...string) string {
@@ -138,7 +139,7 @@ func sharedSupportMaterial(t *testing.T, start, candidate map[string]string) Mat
 	run("add", "-A")
 	run("commit", "-qm", "candidate")
 	tree := run("rev-parse", "HEAD^{tree}")
-	c := Candidate{Root: root, Repo: gitpkg.New(root, nil), Start: startRev, Tree: tree}
+	c := Candidate{Root: root, Repo: gitpkg.New(root, nil), Start: startRev, Tree: tree, Protected: protected}
 	m, e := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test", Text: "# Intent\n"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}})
 	if e != nil {
 		t.Fatal(e)
@@ -248,5 +249,84 @@ func TestSharedTestSupportLineWithNamedPath(t *testing.T) {
 	}
 	if !strings.Contains(SharedTestSupportRule, "A path the Intent names is not an issue.") {
 		t.Fatal("the rule does not say a named path is not an issue")
+	}
+}
+
+func TestMaterialNamesApprovedReplacementsWithoutTheirText(t *testing.T) {
+	const (
+		replaced = "features/steps/list__steps.js"
+		own      = ".kogen/intents/test/protected-changes.json"
+		other    = ".kogen/intents/other/protected-changes.json"
+		ordinary = "features/steps/test__steps.js"
+		// The replacement of "one" by "two" in replaced, as base64.
+		replacement = "[\n  {\n    \"path\": \"features/steps/list__steps.js\",\n    \"before\": \"b25lCg==\",\n    \"after\": \"dHdvCg==\"\n  }\n]\n"
+		named       = "--- " + own + " (added; mode 100644): it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file\n"
+		full        = "--- " + own + " (added; mode 100644)\n" + replacement
+	)
+	// same is 30,000 bytes of short lines, so the large replaced file holds over 60,000 bytes.
+	same := strings.Repeat("same\n", 6000)
+	cases := []struct {
+		name          string
+		before, after string
+		added         map[string]string
+		protected     []string
+		want          []string
+		absent        []string
+		under         int
+	}{
+		{name: "own protected file", before: "one\n", after: "two\n", protected: []string{replaced, own},
+			want: []string{named, "\n-one\n+two\n"}, absent: []string{"b25lCg==", "dHdvCg=="}},
+		{name: "large replaced file", before: same + "one\n" + same, after: same + "two\n" + same, protected: []string{replaced, own},
+			want: []string{named, "\n-one\n+two\n"}, under: 2000},
+		{name: "other added files", before: "one\n", after: "two\n",
+			added:     map[string]string{other: "another replacement\n", ordinary: "ordinary text\n"},
+			protected: []string{replaced, own, other, ordinary},
+			want: []string{named,
+				"--- " + other + " (added; mode 100644)\nanother replacement\n",
+				"--- " + ordinary + " (added; mode 100644)\nordinary text\n"}},
+		{name: "own file outside the protected baseline", before: "one\n", after: "two\n", protected: []string{replaced},
+			want: []string{full}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := map[string]string{replaced: tc.after, own: replacement}
+			for p, s := range tc.added {
+				candidate[p] = s
+			}
+			m := sharedSupportMaterial(t, map[string]string{replaced: tc.before}, candidate, tc.protected...)
+			for _, want := range tc.want {
+				if n := strings.Count(m.Source, want); n != 1 {
+					t.Errorf("got %q %d times, want once in %q", want, n, m.Source)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(m.Source, absent) {
+					t.Errorf("got %q in the source, want it left out", absent)
+				}
+			}
+			if tc.under > 0 && len(m.Source) >= tc.under {
+				t.Errorf("got a source of %d bytes, want under %d", len(m.Source), tc.under)
+			}
+			listed := false
+			for _, f := range m.Files {
+				if f["path"] != own {
+					continue
+				}
+				listed = true
+				if f["status"] != "added" || f["bytes"] != 107 || f["sha256"] != "791ee6fcea646eeed5096e12d1a7a8697cfc33a66769ca87801b75d25b439c03" {
+					t.Errorf("got entry %v, want added, 107 bytes and SHA-256 791ee6fc...", f)
+				}
+			}
+			if !listed {
+				t.Errorf("got no changed file %s, want it listed", own)
+			}
+			wantText := slices.Contains(tc.want, full)
+			for _, texts := range [][]MaterialFileText{m.Texts, m.PartsTexts} {
+				got := slices.ContainsFunc(texts, func(f MaterialFileText) bool { return f.Path == own })
+				if got != wantText {
+					t.Errorf("got the text of %s returned: %v, want %v", own, got, wantText)
+				}
+			}
+		})
 	}
 }

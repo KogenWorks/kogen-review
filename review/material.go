@@ -29,11 +29,16 @@ import (
 // complete text of added files) goes inline in the opening message when the
 // whole request fits the caller's working window (Env.Prepare); otherwise it moves to pinned
 // parts there. An external review whose complete prompt does not fit one session reviews the
-// parts source in ordered parts (parts.go).
+// parts source in ordered parts (parts.go). One added file is named without its text: the
+// Intent's protected replacements file when it is in the protected baseline.
 
 // MaterialPartBytes is the most source bytes in one part of the reviewer's pinned source (and
 // the room an external review's mandatory prompt must leave for source).
 const MaterialPartBytes = 6000
+
+// replacementsNotice follows the heading of the Intent's protected-changes.json, in place of its
+// base64 text.
+const replacementsNotice = ": it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file"
 
 // MaterialSet is what the reviewer reads about one green pass.
 type MaterialSet struct {
@@ -172,6 +177,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	var texts []MaterialFileText
 	var catalog []map[string]any
 	var parts []string
+	replacements := project.IntentDir(in.Intent.Slug) + "/protected-changes.json"
 	for _, p := range changed {
 		if renames[p] {
 			continue
@@ -235,6 +241,8 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			} else {
 				parts = append(parts, heading+"\nSubproject commit "+entry.Object)
 			}
+		case !wasThere && p == replacements && slices.Contains(c.Protected, p):
+			parts = append(parts, heading+replacementsNotice)
 		case utf8.ValidString(content) && !strings.Contains(content, "\x00"):
 			if wasThere {
 				parts = append(parts, heading+" (changed; hunks in diff)")

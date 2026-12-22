@@ -1,0 +1,81 @@
+{
+ "correct": {
+  "files": {
+   "review/material.go": {
+    "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -34,6 +34,10 @@\n // MaterialPartBytes is the most source bytes in one part of the reviewer's pinned source (and\n // the room an external review's mandatory prompt must leave for source).\n const MaterialPartBytes = 6000\n+\n+// protectedChangesNote stands on the heading line of the reviewed Intent's own\n+// protected-changes.json in place of its text.\n+const protectedChangesNote = \"it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file\"\n \n // MaterialSet is what the reviewer reads about one green pass.\n type MaterialSet struct {\n@@ -172,6 +176,7 @@\n \tvar texts []MaterialFileText\n \tvar catalog []map[string]any\n \tvar parts []string\n+\tprotectedChanges := project.IntentDir(in.Intent.Slug) + \"/protected-changes.json\"\n \tfor _, p := range changed {\n \t\tif renames[p] {\n \t\t\tcontinue\n@@ -235,6 +240,8 @@\n \t\t\t} else {\n \t\t\t\tparts = append(parts, heading+\"\\nSubproject commit \"+entry.Object)\n \t\t\t}\n+\t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n+\t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n \t\t\t\tparts = append(parts, heading+\" (changed; hunks in diff)\")\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "the heading has no sentence",
+   "scenario": "The Intent's own replacement file is named without its text",
+   "step": "Then review-names-protected-changes-by-their-diff: the source holds the heading of \".kogen/intents/sort-names/protected-changes.json\" once, followed on the same line by \"it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -241,7 +241,7 @@\n \t\t\t\tparts = append(parts, heading+\"\\nSubproject commit \"+entry.Object)\n \t\t\t}\n \t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n-\t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n+\t\t\tparts = append(parts, heading)\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n \t\t\t\tparts = append(parts, heading+\" (changed; hunks in diff)\")\n"
+    }
+   }
+  },
+  {
+   "name": "the diff of a protected file is left out",
+   "scenario": "One changed line of a large replaced file makes a small source",
+   "step": "Then review-names-protected-changes-by-their-diff: the source holds the diff of \"features/steps/list__steps.js\" with the lines \"-one\" and \"+two\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -197,6 +197,9 @@\n \t\t\tif err != nil {\n \t\t\t\treturn MaterialSet{}, err\n \t\t\t}\n+\t\t\tif slices.Contains(c.Protected, p) {\n+\t\t\t\td = \"\"\n+\t\t\t}\n \t\t\tblocks = append(blocks, diffBlock{file: len(catalog), text: strings.ToValidUTF8(d, \"\ufffd\")})\n \t\t}\n \t\tentry, isThere := current[p]\n"
+    }
+   }
+  },
+  {
+   "name": "every protected added file loses its text",
+   "scenario": "Every other added file keeps its full text",
+   "step": "Then review-names-protected-changes-by-their-diff: the source holds the full text of \"features/steps/sort-names__steps.js\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -240,7 +240,7 @@\n \t\t\t} else {\n \t\t\t\tparts = append(parts, heading+\"\\nSubproject commit \"+entry.Object)\n \t\t\t}\n-\t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n+\t\tcase !wasThere && protectedChanges != \"\" && slices.Contains(c.Protected, p):\n \t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n"
+    }
+   }
+  },
+  {
+   "name": "a file of the same name in another Intent loses its text",
+   "scenario": "Every other added file keeps its full text",
+   "step": "And review-names-protected-changes-by-their-diff: the source holds the full text of \".kogen/intents/other/protected-changes.json\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -240,7 +240,7 @@\n \t\t\t} else {\n \t\t\t\tparts = append(parts, heading+\"\\nSubproject commit \"+entry.Object)\n \t\t\t}\n-\t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n+\t\tcase !wasThere && pathBase(p) == pathBase(protectedChanges) && slices.Contains(c.Protected, p):\n \t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n"
+    }
+   }
+  },
+  {
+   "name": "the protected baseline is ignored",
+   "scenario": "Only a replacement file in the protected baseline loses its text",
+   "step": "Then review-names-protected-changes-by-their-diff: the source holds the full text of \".kogen/intents/sort-names/protected-changes.json\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -240,7 +240,7 @@\n \t\t\t} else {\n \t\t\t\tparts = append(parts, heading+\"\\nSubproject commit \"+entry.Object)\n \t\t\t}\n-\t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n+\t\tcase !wasThere && p == protectedChanges:\n \t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n"
+    }
+   }
+  },
+  {
+   "name": "the changed files list no byte count",
+   "scenario": "The changed files still list the replacement file",
+   "step": "Then review-names-protected-changes-by-their-diff: the changed files list \".kogen/intents/sort-names/protected-changes.json\" as added with 107 bytes and SHA-256 \"791ee6fcea646eeed5096e12d1a7a8697cfc33a66769ca87801b75d25b439c03\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -242,6 +242,7 @@\n \t\t\t}\n \t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n \t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n+\t\t\tcatalog[len(catalog)-1][\"bytes\"] = 0\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n \t\t\t\tparts = append(parts, heading+\" (changed; hunks in diff)\")\n"
+    }
+   }
+  },
+  {
+   "name": "the returned texts keep the text",
+   "scenario": "The changed files still list the replacement file",
+   "step": "And review-names-protected-changes-by-their-diff: the returned texts do not hold \".kogen/intents/sort-names/protected-changes.json\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -242,6 +242,7 @@\n \t\t\t}\n \t\tcase !wasThere && p == protectedChanges && slices.Contains(c.Protected, p):\n \t\t\tparts = append(parts, heading+\": \"+protectedChangesNote)\n+\t\t\ttexts = append(texts, MaterialFileText{Path: p, Heading: heading + \"\\n\", Content: content})\n \t\tcase utf8.ValidString(content) && !strings.Contains(content, \"\\x00\"):\n \t\t\tif wasThere {\n \t\t\t\tparts = append(parts, heading+\" (changed; hunks in diff)\")\n"
+    }
+   }
+  }
+ ]
+}
