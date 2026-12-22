@@ -519,6 +519,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {
 		}
 		feedback += room.String()
 	}
+	feedback += r.captureBlock(pass)
 	delivery, _, err := deliverySection(r.in.Candidate, r.seenTree(), pass.Tree)
 	if err != nil {
 		return Result{}, err
@@ -609,7 +610,8 @@ func namedPaths(paths []string) string {
 // evaluate judges a valid verdict on the candidate tree. A blocked review ends the Build.
 // An approval binds the tree: when it is not the tree of a green pass, the changed contents
 // are verified, and a pass that is not green on that very tree returns to the reviewer
-// (again true) with targeted feedback.
+// (again true) with targeted feedback. With a design reference an approval also returns when
+// its comparison rows were not checked against the captures of the approved pass.
 func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res Result, again bool, err error) {
 	env := r.env
 	n := r.in.Number
@@ -684,6 +686,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	// reviewer can commit.
 	seen := r.seenTree()
 	final := r.pass
+	verified := false
 	if !r.pass.Green || tree != r.pass.Tree {
 		pending := review
 		pending.Verdict = "pending"
@@ -694,13 +697,16 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 			if final, err = env.Verify(ctx); err != nil {
 				return Result{Record: review, Repairs: r.sess.RepairRounds}, false, err
 			}
-			r.checked = true
+			r.checked, verified = true, true
 		}
 		if final.Green {
 			r.sess.GreenTree = final.Tree
 		}
 	}
-	if tree == seen && final.Green && final.Tree == tree {
+	// Rows count only for the pass they were checked against: none are checked on an edited tree,
+	// and a verification run here has captures the reviewer has not compared.
+	uncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified || len(verdict.DesignReferences) == 0)
+	if tree == seen && final.Green && final.Tree == tree && !uncompared {
 		approved := review
 		if err := env.Reviewed(approved); err != nil {
 			return Result{}, false, err
@@ -722,6 +728,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 		feedback += "Final verification of your repairs failed. Fix these failures and regressions from your edits; do not restart a whole-change critique. If observed evidence demonstrates a protected fixture defect, use submit_review changes with the concrete protection boundary in cannot_repair and in a blocking finding at that protected path instead of a production workaround, including a test-facing hidden comment.\n" +
 			env.Feedback(final, SubmitReviewTool)
 	}
+	feedback += r.captureBlock(final)
 	feedback += r.listedBlock()
 	r.sess.RepairRounds++
 	ids := failureIdentities(final)
@@ -1118,7 +1125,7 @@ func (r *run) converse(ctx context.Context) (Result, error) {
 						outs = append(outs, call.Output(tools.Cut("invalid verdict:\n"+strings.Join(probs, "\n"))))
 					} else {
 						toolProgress = true
-						outs = append(outs, call.Output(tools.Cut(text)))
+						outs = append(outs, call.Output(text))
 					}
 					continue
 				}
@@ -1356,7 +1363,8 @@ func (r *run) converse(ctx context.Context) (Result, error) {
 // problems of a refused request (the existing refused-submission path). An accepted request is
 // marked used and checkpointed before Env.Verify runs, so a resume cannot run it again; a pass
 // that measured the requested tree becomes the pass under review, one of another tree is
-// reported with its measured results and not adopted.
+// reported with its measured results and not adopted. The returned result is already cut; the
+// captures that follow it are not.
 func (r *run) refreshVerification(ctx context.Context, args map[string]any) (string, []string, error) {
 	refuse := func(line string) (string, []string, error) {
 		return "", []string{"refresh_verification refused: " + line}, nil
@@ -1407,8 +1415,8 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str
 		if err != nil {
 			return "", nil, err
 		}
-		return "refresh_verification: the candidate changed while it was verified: the verification measured tree " + pass.Tree +
-			", not the requested tree " + current + "; its results are not applied to your candidate.\n" + results + "\n" + delivery, nil, nil
+		return tools.Cut("refresh_verification: the candidate changed while it was verified: the verification measured tree "+pass.Tree+
+			", not the requested tree "+current+"; its results are not applied to your candidate.\n"+results+"\n"+delivery) + r.captureBlock(pass), nil, nil
 	}
 	r.pass, r.checked = pass, true
 	if pass.Green {
@@ -1418,7 +1426,7 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str
 	if pass.Green {
 		state = "green"
 	}
-	return "refresh_verification: verified tree " + pass.Tree + ": " + state + "\n" + results, nil, nil
+	return tools.Cut("refresh_verification: verified tree "+pass.Tree+": "+state+"\n"+results) + r.captureBlock(pass), nil, nil
 }
 
 // validate checks a submit_review call (REV-4): a verdict approve or changes with findings

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/KogenAI/kogen-verification/verify"
 )
 
 func TestCutAtWord(t *testing.T) {
@@ -57,5 +59,19 @@ func TestCutProblemKeepsReason(t *testing.T) {
 		if got := cutProblem(c.in, progressProblemRunes); got != c.want {
 			t.Errorf("%s: got %q want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestCappedProblemsKeepsCaptureMismatchesWhole(t *testing.T) {
+	kept := verify.KeptCapture{Path: strings.Repeat("screen/", 60) + "a.png", SHA256: "hash", Tree: "tree"}
+	mismatch := captureMismatch("a.png", "capture_tree", kept)
+	problems := []string{mismatch}
+	for range recordedProblemLines {
+		problems = append(problems, strings.Repeat("x", recordedProblemRunes+1))
+	}
+	problems = append(problems, mismatch)
+	got := cappedProblems(problems)
+	if len(got) != recordedProblemLines+1 || got[0] != mismatch || got[len(got)-1] != mismatch {
+		t.Fatalf("got %q, want the first %d problems and both mismatches whole", got, recordedProblemLines)
 	}
 }

@@ -22,7 +22,8 @@ const rejectedVerdictCap = 3
 const changesWithoutBlockingPrefix = "a changes verdict needs at least one blocking finding"
 
 // Ordinary caps on recorded and displayed problems. The changes-without-blocking
-// diagnostic keeps every note location and its correction route intact.
+// diagnostic keeps every note location and its correction route intact, and a capture
+// mismatch keeps the kept capture it names.
 const (
 	recordedProblemLines = 10
 	recordedProblemRunes = 300
@@ -41,14 +42,13 @@ func cutRunes(s string, n int) string {
 }
 
 // cappedProblems returns the first recordedProblemLines problems and any later
-// changes-without-blocking diagnostic, each cut at
-// recordedProblemRunes runes with no marker (except the full changes-without-blocking
-// diagnostic): the list the review_allowance event records and
+// changes-without-blocking diagnostic or capture mismatch, each cut at
+// recordedProblemRunes runes with no marker (except those two, kept whole): the list the review_allowance event records and
 // the external correction tells.
 func cappedProblems(problems []string) []string {
 	kept := make([]string, 0, min(len(problems), recordedProblemLines))
 	for i, p := range problems {
-		if strings.HasPrefix(p, changesWithoutBlockingPrefix) {
+		if strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) {
 			kept = append(kept, p)
 		} else if i < recordedProblemLines {
 			kept = append(kept, cutRunes(p, recordedProblemRunes))

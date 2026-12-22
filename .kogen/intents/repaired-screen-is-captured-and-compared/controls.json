@@ -1,0 +1,87 @@
+{
+ "correct": {
+  "files": {
+   "review/design_reference.go": {
+    "patch": "diff --git a/review/design_reference.go b/review/design_reference.go\nindex 85a6c65..b12516a 100644\n--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -142,6 +142,17 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance)\n \treturn b.String()\n }\n \n+// designReferencesReturned is the text appended to what returns the verified pass acc belongs to\n+// to the reviewer: the design-reference instruction and the pass's kept captures, or \"\" when the\n+// approved Intent declares no design reference.\n+func designReferencesReturned(intentText string, acc *verify.Acceptance) string {\n+\tguidance := designReferenceMaterialGuidance(intentText, acc)\n+\tif guidance == \"\" {\n+\t\treturn \"\"\n+\t}\n+\treturn \"\\n\\n\" + guidance\n+}\n+\n func cleanRefKey(path string) string {\n \treturn filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))\n }\n@@ -253,6 +264,16 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\treturn nil, nil, nil\n \t}\n \n+\tcurrentTree, err := candidateTree(r.in.Candidate)\n+\tif err != nil {\n+\t\treturn nil, nil, err\n+\t}\n+\tif currentTree != r.pass.Tree {\n+\t\t// No capture of an edited tree exists yet: evaluate verifies the tree and returns its\n+\t\t// captures to the reviewer, whose next approval is judged against them.\n+\t\treturn nil, nil, nil\n+\t}\n+\n \tconst shapeText = \"design_references must be a JSON array of objects with file, reference_sha256, capture_sha256, capture_tree, same (yes or no) and differences (array of plain sentences)\"\n \tvar problems []string\n \tbyFile := map[string]DesignReference{}\n@@ -340,11 +361,6 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\t}\n \t}\n \n-\tcurrentTree, err := candidateTree(r.in.Candidate)\n-\tif err != nil {\n-\t\treturn nil, nil, err\n-\t}\n-\n \tvar retained []DesignReference\n \tfor _, d := range decls {\n \t\tkey := cleanRefKey(d.File)\n@@ -366,13 +382,18 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\t\t}\n \t\t\tcontinue\n \t\t}\n+\t\tvar mismatched []string\n \t\tif cap.Tree == \"\" || cap.Tree != currentTree {\n \t\t\tproblems = append(problems, fmt.Sprintf(\"design reference %q: kept acceptance capture %q is stale for the current candidate tree %q\", d.File, cap.Name, currentTree))\n \t\t} else if !rowInvalid[key] && strings.TrimSpace(row.CaptureTree) != cap.Tree {\n-\t\t\tproblems = append(problems, fmt.Sprintf(\"design reference %q: capture_tree does not match the kept acceptance capture's tree %q\", d.File, cap.Tree))\n+\t\t\tmismatched = append(mismatched, \"capture_tree\")\n \t\t}\n \t\tif !rowInvalid[key] && (strings.TrimSpace(cap.SHA256) == \"\" || !strings.EqualFold(strings.TrimSpace(row.CaptureSHA256), strings.TrimSpace(cap.SHA256))) {\n-\t\t\tproblems = append(problems, fmt.Sprintf(\"design reference %q: capture_sha256 does not match the recorded capture bytes\", d.File))\n+\t\t\tmismatched = append(mismatched, \"capture_sha256\")\n+\t\t}\n+\t\tif len(mismatched) > 0 {\n+\t\t\tproblems = append(problems, fmt.Sprintf(\"%s%q: %s must be those of the kept acceptance capture (path: %s, sha256: %s, tree: %s)\",\n+\t\t\t\tcaptureMismatchPrefix, d.File, strings.Join(mismatched, \" and \"), cap.Path, cap.SHA256, cap.Tree))\n \t\t}\n \t\tif !r.external {\n \t\t\tif !r.hasOpenedImage(d.File, input) {\n"
+   },
+   "review/independent.go": {
+    "patch": "diff --git a/review/independent.go b/review/independent.go\nindex 142b4f9..35d7762 100644\n--- a/review/independent.go\n+++ b/review/independent.go\n@@ -523,7 +523,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {\n \tif err != nil {\n \t\treturn Result{}, err\n \t}\n-\tfeedback = delivery + feedback\n+\tfeedback = delivery + feedback + designReferencesReturned(r.in.Intent.Text, pass.Acceptance)\n \tr.pass, r.checked = pass, true\n \tif pass.Green {\n \t\tr.sess.GreenTree = pass.Tree\n@@ -684,6 +684,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R\n \t// reviewer can commit.\n \tseen := r.seenTree()\n \tfinal := r.pass\n+\tverified := false\n \tif !r.pass.Green || tree != r.pass.Tree {\n \t\tpending := review\n \t\tpending.Verdict = \"pending\"\n@@ -694,13 +695,16 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R\n \t\t\tif final, err = env.Verify(ctx); err != nil {\n \t\t\t\treturn Result{Record: review, Repairs: r.sess.RepairRounds}, false, err\n \t\t\t}\n-\t\t\tr.checked = true\n+\t\t\tr.checked, verified = true, true\n \t\t}\n \t\tif final.Green {\n \t\t\tr.sess.GreenTree = final.Tree\n \t\t}\n \t}\n-\tif tree == seen && final.Green && final.Tree == tree {\n+\t// An approval whose comparison rows were not checked against the captures of the pass that\n+\t// verified its tree goes back to the reviewer with that pass's captures.\n+\tuncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified || len(verdict.DesignReferences) == 0)\n+\tif !uncompared && tree == seen && final.Green && final.Tree == tree {\n \t\tapproved := review\n \t\tif err := env.Reviewed(approved); err != nil {\n \t\t\treturn Result{}, false, err\n@@ -722,7 +726,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R\n \t\tfeedback += \"Final verification of your repairs failed. Fix these failures and regressions from your edits; do not restart a whole-change critique. If observed evidence demonstrates a protected fixture defect, use submit_review changes with the concrete protection boundary in cannot_repair and in a blocking finding at that protected path instead of a production workaround, including a test-facing hidden comment.\\n\" +\n \t\t\tenv.Feedback(final, SubmitReviewTool)\n \t}\n-\tfeedback += r.listedBlock()\n+\tfeedback += r.listedBlock() + designReferencesReturned(r.in.Intent.Text, final.Acceptance)\n \tr.sess.RepairRounds++\n \tids := failureIdentities(final)\n \tif final.Green {\n@@ -1118,7 +1122,7 @@ func (r *run) converse(ctx context.Context) (Result, error) {\n \t\t\t\t\t\touts = append(outs, call.Output(tools.Cut(\"invalid verdict:\\n\"+strings.Join(probs, \"\\n\"))))\n \t\t\t\t\t} else {\n \t\t\t\t\t\ttoolProgress = true\n-\t\t\t\t\t\touts = append(outs, call.Output(tools.Cut(text)))\n+\t\t\t\t\t\touts = append(outs, call.Output(text))\n \t\t\t\t\t}\n \t\t\t\t\tcontinue\n \t\t\t\t}\n@@ -1402,13 +1406,14 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str\n \tif !pass.Green {\n \t\tresults = r.env.Feedback(pass, SubmitReviewTool)\n \t}\n+\tcaptures := designReferencesReturned(r.in.Intent.Text, pass.Acceptance)\n \tif pass.Tree != current {\n \t\tdelivery, _, err := deliverySection(r.in.Candidate, seen, pass.Tree)\n \t\tif err != nil {\n \t\t\treturn \"\", nil, err\n \t\t}\n-\t\treturn \"refresh_verification: the candidate changed while it was verified: the verification measured tree \" + pass.Tree +\n-\t\t\t\", not the requested tree \" + current + \"; its results are not applied to your candidate.\\n\" + results + \"\\n\" + delivery, nil, nil\n+\t\treturn tools.Cut(\"refresh_verification: the candidate changed while it was verified: the verification measured tree \"+pass.Tree+\n+\t\t\t\", not the requested tree \"+current+\"; its results are not applied to your candidate.\\n\"+results+\"\\n\"+delivery) + captures, nil, nil\n \t}\n \tr.pass, r.checked = pass, true\n \tif pass.Green {\n@@ -1418,7 +1423,7 @@ func (r *run) refreshVerification(ctx context.Context, args map[string]any) (str\n \tif pass.Green {\n \t\tstate = \"green\"\n \t}\n-\treturn \"refresh_verification: verified tree \" + pass.Tree + \": \" + state + \"\\n\" + results, nil, nil\n+\treturn tools.Cut(\"refresh_verification: verified tree \"+pass.Tree+\": \"+state+\"\\n\"+results) + captures, nil, nil\n }\n \n // validate checks a submit_review call (REV-4): a verdict approve or changes with findings\n"
+   },
+   "review/invalid.go": {
+    "patch": "diff --git a/review/invalid.go b/review/invalid.go\nindex 39bf6f5..26eed61 100644\n--- a/review/invalid.go\n+++ b/review/invalid.go\n@@ -19,10 +19,15 @@ import (\n // It is a fixed cap, not a setting.\n const rejectedVerdictCap = 3\n \n+// captureMismatchPrefix opens the refusal of a comparison row that does not name the kept\n+// capture; its path, SHA-256 and tree reach the reviewer whole.\n+const captureMismatchPrefix = \"capture mismatch for design reference \"\n+\n const changesWithoutBlockingPrefix = \"a changes verdict needs at least one blocking finding\"\n \n // Ordinary caps on recorded and displayed problems. The changes-without-blocking\n-// diagnostic keeps every note location and its correction route intact.\n+// diagnostic keeps every note location and its correction route intact, and a capture mismatch\n+// keeps the kept capture it names.\n const (\n \trecordedProblemLines = 10\n \trecordedProblemRunes = 300\n@@ -41,14 +46,13 @@ func cutRunes(s string, n int) string {\n }\n \n // cappedProblems returns the first recordedProblemLines problems and any later\n-// changes-without-blocking diagnostic, each cut at\n-// recordedProblemRunes runes with no marker (except the full changes-without-blocking\n-// diagnostic): the list the review_allowance event records and\n+// changes-without-blocking diagnostic or capture mismatch, each cut at\n+// recordedProblemRunes runes with no marker (except those two, which are kept whole): the list the review_allowance event records and\n // the external correction tells.\n func cappedProblems(problems []string) []string {\n \tkept := make([]string, 0, min(len(problems), recordedProblemLines))\n \tfor i, p := range problems {\n-\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) {\n+\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) {\n \t\t\tkept = append(kept, p)\n \t\t} else if i < recordedProblemLines {\n \t\t\tkept = append(kept, cutRunes(p, recordedProblemRunes))\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "an approval of an edited tree is still refused for its captures",
+   "scenario": "An external reviewer's repair is verified and its new capture is returned",
+   "step": "Then repaired-screen-is-captured-and-compared: the edited tree was verified 1 time before the reviewer was asked again",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -268,7 +268,7 @@\n \tif err != nil {\n \t\treturn nil, nil, err\n \t}\n-\tif currentTree != r.pass.Tree {\n+\tif currentTree == \"\" {\n \t\t// No capture of an edited tree exists yet: evaluate verifies the tree and returns its\n \t\t// captures to the reviewer, whose next approval is judged against them.\n \t\treturn nil, nil, nil\n"
+    }
+   }
+  },
+  {
+   "name": "the returned text lists the captures of the pass before the edit",
+   "scenario": "An external reviewer's repair is verified and its new capture is returned",
+   "step": "And repaired-screen-is-captured-and-compared: the text after that approval names the path, SHA-256 and tree of the new capture",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -726,7 +726,7 @@\n \t\tfeedback += \"Final verification of your repairs failed. Fix these failures and regressions from your edits; do not restart a whole-change critique. If observed evidence demonstrates a protected fixture defect, use submit_review changes with the concrete protection boundary in cannot_repair and in a blocking finding at that protected path instead of a production workaround, including a test-facing hidden comment.\\n\" +\n \t\t\tenv.Feedback(final, SubmitReviewTool)\n \t}\n-\tfeedback += r.listedBlock() + designReferencesReturned(r.in.Intent.Text, final.Acceptance)\n+\tfeedback += r.listedBlock() + designReferencesReturned(r.in.Intent.Text, r.pass.Acceptance)\n \tr.sess.RepairRounds++\n \tids := failureIdentities(final)\n \tif final.Green {\n"
+    }
+   }
+  },
+  {
+   "name": "the first approval of a tree the native reviewer edited ends the review",
+   "scenario": "A native reviewer that repaired the screen compares the new capture before the review ends",
+   "step": "Then repaired-screen-is-captured-and-compared: the review did not end with the first approval",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -703,7 +703,7 @@\n \t}\n \t// An approval whose comparison rows were not checked against the captures of the pass that\n \t// verified its tree goes back to the reviewer with that pass's captures.\n-\tuncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified || len(verdict.DesignReferences) == 0)\n+\tuncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified && tree != seen)\n \tif !uncompared && tree == seen && final.Green && final.Tree == tree {\n \t\tapproved := review\n \t\tif err := env.Reviewed(approved); err != nil {\n"
+    }
+   }
+  },
+  {
+   "name": "comparison rows are not judged after a repair",
+   "scenario": "The hash of the old capture is refused after the verification",
+   "step": "Then repaired-screen-is-captured-and-compared: only the second approval is refused",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -268,7 +268,7 @@\n \tif err != nil {\n \t\treturn nil, nil, err\n \t}\n-\tif currentTree != r.pass.Tree {\n+\tif currentTree != r.pass.Tree || r.sess.Repaired {\n \t\t// No capture of an edited tree exists yet: evaluate verifies the tree and returns its\n \t\t// captures to the reviewer, whose next approval is judged against them.\n \t\treturn nil, nil, nil\n"
+    }
+   }
+  },
+  {
+   "name": "the answer to a refresh request has no captures",
+   "scenario": "The answer to a refresh request names the new capture",
+   "step": "Then repaired-screen-is-captured-and-compared: the answer to the request names the path, SHA-256 and tree of the new capture",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -1406,7 +1406,7 @@\n \tif !pass.Green {\n \t\tresults = r.env.Feedback(pass, SubmitReviewTool)\n \t}\n-\tcaptures := designReferencesReturned(r.in.Intent.Text, pass.Acceptance)\n+\tcaptures := \"\"\n \tif pass.Tree != current {\n \t\tdelivery, _, err := deliverySection(r.in.Candidate, seen, pass.Tree)\n \t\tif err != nil {\n"
+    }
+   }
+  },
+  {
+   "name": "the refusal does not name the path of the kept capture",
+   "scenario": "A wrong capture hash on an unedited candidate is refused with the kept capture",
+   "step": "Then repaired-screen-is-captured-and-compared: the refusal names the path, SHA-256 and tree of the kept capture",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -392,8 +392,8 @@\n \t\t\tmismatched = append(mismatched, \"capture_sha256\")\n \t\t}\n \t\tif len(mismatched) > 0 {\n-\t\t\tproblems = append(problems, fmt.Sprintf(\"%s%q: %s must be those of the kept acceptance capture (path: %s, sha256: %s, tree: %s)\",\n-\t\t\t\tcaptureMismatchPrefix, d.File, strings.Join(mismatched, \" and \"), cap.Path, cap.SHA256, cap.Tree))\n+\t\t\tproblems = append(problems, fmt.Sprintf(\"%s%q: %s must be those of the kept acceptance capture (sha256: %s, tree: %s)\",\n+\t\t\t\tcaptureMismatchPrefix, d.File, strings.Join(mismatched, \" and \"), cap.SHA256, cap.Tree))\n \t\t}\n \t\tif !r.external {\n \t\t\tif !r.hasOpenedImage(d.File, input) {\n"
+    }
+   }
+  },
+  {
+   "name": "the external correction cuts the kept capture out of a long refusal",
+   "scenario": "A wrong capture tree is refused with the kept capture, whole when its path is long",
+   "step": "Then repaired-screen-is-captured-and-compared: the refusal names the path, SHA-256 and tree of the kept capture",
+   "files": {
+    "review/invalid.go": {
+     "patch": "--- a/review/invalid.go\n+++ b/review/invalid.go\n@@ -52,7 +52,7 @@\n func cappedProblems(problems []string) []string {\n \tkept := make([]string, 0, min(len(problems), recordedProblemLines))\n \tfor i, p := range problems {\n-\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) {\n+\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) {\n \t\t\tkept = append(kept, p)\n \t\t} else if i < recordedProblemLines {\n \t\t\tkept = append(kept, cutRunes(p, recordedProblemRunes))\n"
+    }
+   }
+  }
+ ]
+}

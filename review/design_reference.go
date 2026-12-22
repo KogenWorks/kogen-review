@@ -37,6 +37,10 @@ type designReference struct {
 
 const designReferenceFence = "```kogen-design-reference"
 
+// captureMismatchPrefix opens the refusal of a row whose capture hash or tree is not the kept
+// capture's. The reviewer needs the named capture, so cappedProblems keeps these whole.
+const captureMismatchPrefix = "comparison row does not match the kept capture: "
+
 // designReferenceDeclarations are the entries the approved Intent text declares in top-level
 // kogen-design-reference fenced blocks, in declaration order. Blocks nested inside outer fences,
 // unclosed blocks, and blocks that are not a JSON array of objects with string fields file,
@@ -241,15 +245,39 @@ func (r *run) hasOpenedImage(path string, input []any) bool {
 	return false
 }
 
+// captureBlock is the design-reference instruction and the kept captures of pass, appended to a
+// text that returns that newly verified pass to the reviewer; "" without declarations.
+func (r *run) captureBlock(pass verify.Pass) string {
+	guidance := designReferenceMaterialGuidance(r.in.Intent.Text, pass.Acceptance)
+	if guidance == "" {
+		return ""
+	}
+	return "\n\n" + guidance
+}
+
+// captureMismatch is the refusal of a row whose field is not that of the kept capture.
+func captureMismatch(file, field string, kept verify.KeptCapture) string {
+	return fmt.Sprintf("%sdesign reference %q: %s does not match; the kept acceptance capture is path %s, sha256 %s, tree %s",
+		captureMismatchPrefix, file, field, kept.Path, kept.SHA256, kept.Tree)
+}
+
 // designReferences validates submit_review's design_references against every kogen-design-reference
-// entry declared in the approved Intent. On non-approve verdicts or Intents without declarations,
-// it returns nil, nil, nil.
+// entry declared in the approved Intent. On non-approve verdicts, Intents without declarations and
+// a candidate that is not the tree of the pass under review (evaluate verifies it and returns the
+// new captures), it returns nil, nil, nil.
 func (r *run) designReferences(args map[string]any, verdict string, input []any) ([]DesignReference, []string, error) {
 	if verdict != "approve" {
 		return nil, nil, nil
 	}
 	decls := designReferenceDeclarations(r.in.Intent.Text)
 	if len(decls) == 0 {
+		return nil, nil, nil
+	}
+	currentTree, err := candidateTree(r.in.Candidate)
+	if err != nil {
+		return nil, nil, err
+	}
+	if currentTree != r.pass.Tree {
 		return nil, nil, nil
 	}
 
@@ -340,11 +368,6 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 		}
 	}
 
-	currentTree, err := candidateTree(r.in.Candidate)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	var retained []DesignReference
 	for _, d := range decls {
 		key := cleanRefKey(d.File)
@@ -369,10 +392,10 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 		if cap.Tree == "" || cap.Tree != currentTree {
 			problems = append(problems, fmt.Sprintf("design reference %q: kept acceptance capture %q is stale for the current candidate tree %q", d.File, cap.Name, currentTree))
 		} else if !rowInvalid[key] && strings.TrimSpace(row.CaptureTree) != cap.Tree {
-			problems = append(problems, fmt.Sprintf("design reference %q: capture_tree does not match the kept acceptance capture's tree %q", d.File, cap.Tree))
+			problems = append(problems, captureMismatch(d.File, "capture_tree", cap))
 		}
 		if !rowInvalid[key] && (strings.TrimSpace(cap.SHA256) == "" || !strings.EqualFold(strings.TrimSpace(row.CaptureSHA256), strings.TrimSpace(cap.SHA256))) {
-			problems = append(problems, fmt.Sprintf("design reference %q: capture_sha256 does not match the recorded capture bytes", d.File))
+			problems = append(problems, captureMismatch(d.File, "capture_sha256", cap))
 		}
 		if !r.external {
 			if !r.hasOpenedImage(d.File, input) {
