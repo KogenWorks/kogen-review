@@ -32,6 +32,12 @@ type screen struct {
 
 func newScreen(t *testing.T) screen {
 	t.Helper()
+	return newScreenEntry(t, "")
+}
+
+// newScreenEntry is newScreen with the further JSON fields in the entry of the design reference.
+func newScreenEntry(t *testing.T, fields string) screen {
+	t.Helper()
 	in, h := newReview(t)
 	picture := func(name string, width int) string {
 		img := image.NewRGBA(image.Rect(0, 0, width, 1))
@@ -53,7 +59,7 @@ func newScreen(t *testing.T) screen {
 	}
 	s.old, s.new = capture(1, greenTree), capture(2, otherTree)
 	in.Intent.Text += "\n```kogen-design-reference\n" +
-		`[{"file":"` + s.refFile + `","sha256":"` + s.refSHA + `","governs":"Primary screen","capture":"a.png"}]` + "\n```\n"
+		`[{"file":"` + s.refFile + `","sha256":"` + s.refSHA + `","governs":"Primary screen","capture":"a.png"` + fields + `}]` + "\n```\n"
 	in.Evidence.Pass.Acceptance = keeping(s.old)
 	s.in = in
 	return s
@@ -160,6 +166,112 @@ func TestExternalRepairedScreenWrongHashNamesTheKeptCapture(t *testing.T) {
 	if !strings.Contains(inputs[1].Feedback, want) {
 		t.Errorf("refusal: got %q, want it to contain %q", inputs[1].Feedback, want)
 	}
+}
+
+// differing is a submit_review approval whose one row has same "no" and the differences.
+func (s screen) differing(t *testing.T, c verify.KeptCapture, differences ...string) string {
+	t.Helper()
+	list, err := json.Marshal(differences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(s.approval(c.SHA256, c.Tree), `"same":"yes","differences":[]`, `"same":"no","differences":`+string(list), 1)
+}
+
+const (
+	searchShown = "A Search button is shown; the picture has none."
+	tileMissing = "The icon tile is missing."
+	searchEntry = `,"accepted_differences":[{"difference":"` + searchShown + `"}]`
+)
+
+// acceptedLines are the progress lines of accepted differences.
+func acceptedLines(h *fakeEnv) []string {
+	var lines []string
+	for _, line := range h.progress {
+		if strings.Contains(line, "accepted difference from") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestExternalUnacceptedDifferenceRefusesTheApproval(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, fields string }{
+		{"no field", ""},
+		{"plain string", `,"accepted_differences":"` + tileMissing + `"`},
+		{"another difference accepted", searchEntry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newScreenEntry(t, tc.fields)
+			differences := []string{tileMissing}
+			if tc.fields == searchEntry {
+				differences = []string{searchShown, tileMissing}
+			}
+			_, inputs := s.external(t, false, s.differing(t, s.old, differences...), s.approval(s.old.SHA256, s.old.Tree))
+			eq(t, "rounds", len(inputs), 2)
+			want := `design reference "` + s.refFile + `": "` + tileMissing + `"; repair it, or submit changes with a blocking finding that names it`
+			if !strings.Contains(inputs[1].Feedback, want) {
+				t.Errorf("refusal: got %q, want it to contain %q", inputs[1].Feedback, want)
+			}
+			if strings.Contains(inputs[1].Feedback, searchShown) {
+				t.Errorf("refusal: got %q, want it not to quote the accepted difference", inputs[1].Feedback)
+			}
+		})
+	}
+}
+
+func TestExternalSecondRowOfAFileIsJudged(t *testing.T) {
+	t.Parallel()
+	s := newScreen(t)
+	second := s.differing(t, s.old, tileMissing)
+	row := second[strings.Index(second, `[{`)+1 : strings.LastIndex(second, `]}`)]
+	two := strings.TrimSuffix(s.approval(s.old.SHA256, s.old.Tree), `]}`) + "," + row + `]}`
+	_, inputs := s.external(t, false, two, s.approval(s.old.SHA256, s.old.Tree))
+	eq(t, "rounds", len(inputs), 2)
+	if !strings.Contains(inputs[1].Feedback, tileMissing) {
+		t.Errorf("refusal: got %q, want it to contain %q", inputs[1].Feedback, tileMissing)
+	}
+}
+
+func TestExternalAcceptedDifferenceIsRecordedAndShown(t *testing.T) {
+	t.Parallel()
+	s := newScreenEntry(t, searchEntry)
+	broken := strings.Replace(searchShown, " ", "\n", 1)
+	res, inputs := s.external(t, false, s.differing(t, s.old, broken))
+	eq(t, "rounds", len(inputs), 1)
+	eq(t, "verdict", res.Record.Verdict, "approve")
+	rows, err := json.Marshal(readJSON(t, filepath.Join(s.h.dir, review.File(1)))["design_references"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"same":"no"`, `"differences":["A\nSearch button is shown; the picture has none."]`} {
+		if !strings.Contains(string(rows), want) {
+			t.Errorf("recorded rows: got %s, want %s", rows, want)
+		}
+	}
+	deepEq(t, "accepted difference progress", acceptedLines(s.h),
+		[]string{"kogen: review 1: accepted difference from " + s.refFile + ": " + searchShown})
+}
+
+func TestExternalRepairedScreenJudgesDifferencesAfterTheVerification(t *testing.T) {
+	t.Parallel()
+	s := newScreenEntry(t, searchEntry)
+	s.h.verifies = []verify.Pass{s.edited(true)}
+	res, inputs := s.external(t, true, s.differing(t, s.old, searchShown, tileMissing),
+		s.differing(t, s.new, searchShown, tileMissing), s.differing(t, s.new, searchShown))
+	eq(t, "rounds", len(inputs), 3)
+	eq(t, "refused verdicts", len(eventsNamed(t, s.h, "review_allowance")), 1)
+	if strings.Contains(inputs[1].Feedback, "not accepted") {
+		t.Errorf("answer to the edited tree: got %q, want no refusal of a difference", inputs[1].Feedback)
+	}
+	if !strings.Contains(inputs[2].Feedback, tileMissing) {
+		t.Errorf("refusal: got %q, want it to contain %q", inputs[2].Feedback, tileMissing)
+	}
+	eq(t, "verdict", res.Record.Verdict, "approve")
+	deepEq(t, "accepted difference progress", acceptedLines(s.h),
+		[]string{"kogen: review 1: accepted difference from " + s.refFile + ": " + searchShown})
 }
 
 // respond is one model answer of the calls, each {name, arguments}.

@@ -62,6 +62,19 @@ func TestCutProblemKeepsReason(t *testing.T) {
 	}
 }
 
+func TestCappedProblemsKeepsUnacceptedDifferencesWhole(t *testing.T) {
+	long := unacceptedDifferencePrefix + strings.Repeat("x", recordedProblemRunes+1)
+	problems := []string{long}
+	for range recordedProblemLines {
+		problems = append(problems, "other")
+	}
+	problems = append(problems, long)
+	got := cappedProblems(problems)
+	if len(got) != recordedProblemLines+1 || got[0] != long || got[len(got)-1] != long {
+		t.Fatalf("got %q, want the first %d problems and both differences whole", got, recordedProblemLines)
+	}
+}
+
 func TestCappedProblemsKeepsCaptureMismatchesWhole(t *testing.T) {
 	kept := verify.KeptCapture{Path: strings.Repeat("screen/", 60) + "a.png", SHA256: "hash", Tree: "tree"}
 	mismatch := captureMismatch("a.png", "capture_tree", kept)

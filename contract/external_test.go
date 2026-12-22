@@ -1165,7 +1165,7 @@ func TestExternalReviewDesignReferenceImageGateAndValidation(t *testing.T) {
 	t.Run("Images true validates comparison rows and records difference", func(t *testing.T) {
 		t.Parallel()
 		in, h := newReview(t)
-		in.Intent.Text += block
+		in.Intent.Text += strings.Replace(block, `"}]`, `","accepted_differences":[{"difference":"Button spacing is tighter."}]}]`, 1)
 		in.Evidence.Pass.Acceptance = &verify.Acceptance{
 			Status: 0,
 			Captures: &verify.AcceptanceCaptures{

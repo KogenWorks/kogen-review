@@ -288,11 +288,14 @@ func drive(f fixture, root string) error {
 	}
 	intentText := "# Screen fixture\n\nRender the primary screen.\n"
 	if f.HasBlock {
-		block, _ := json.Marshal([]map[string]string{{
+		block, _ := json.Marshal([]map[string]any{{
 			"file":    refRel,
 			"sha256":  refSHA,
 			"governs": "Primary screen layout",
 			"capture": refRel,
+			"accepted_differences": []map[string]string{{
+				"difference": "The primary button sits left of the heading instead of below it.",
+			}},
 		}})
 		intentText += "\n```kogen-design-reference\n" + string(block) + "\n```\n"
 	}

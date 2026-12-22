@@ -1,0 +1,87 @@
+{
+ "correct": {
+  "files": {
+   "review/design_reference.go": {
+    "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -35,2 +35,5 @@ type designReference struct {\n \tCapture string `json:\"capture\"`\n+\t// Accepted are the differences the entry's accepted_differences names, each with its runs of\n+\t// white space as one space.\n+\tAccepted []string `json:\"-\"`\n }\n@@ -43,2 +46,25 @@ const captureMismatchPrefix = \"comparison row does not match the kept capture: \"\n \n+// unacceptedDifferencePrefix opens the refusal of a difference the entry does not accept. The\n+// reviewer needs every one, quoted whole, so cappedProblems keeps these whole.\n+const unacceptedDifferencePrefix = \"comparison row lists a difference that is not accepted: \"\n+\n+// oneSpace is s with each run of white space as one space and none at its ends.\n+func oneSpace(s string) string { return strings.Join(strings.Fields(s), \" \") }\n+\n+// acceptedDifferences are the differences an entry's accepted_differences names: an array of\n+// objects with a string difference. Any other value accepts nothing.\n+func acceptedDifferences(raw any) []string {\n+\tlist, _ := raw.([]any)\n+\tvar out []string\n+\tfor _, item := range list {\n+\t\tm, _ := item.(map[string]any)\n+\t\ttext, ok := m[\"difference\"].(string)\n+\t\tif !ok {\n+\t\t\treturn nil\n+\t\t}\n+\t\tout = append(out, oneSpace(text))\n+\t}\n+\treturn out\n+}\n+\n // designReferenceDeclarations are the entries the approved Intent text declares in top-level\n@@ -46,3 +72,4 @@ const captureMismatchPrefix = \"comparison row does not match the kept capture: \"\n // unclosed blocks, and blocks that are not a JSON array of objects with string fields file,\n-// sha256, governs, and capture (file non-blank) declare nothing.\n+// sha256, governs, and capture (file non-blank) declare nothing. The optional accepted_differences\n+// never decides whether an entry is declared.\n func designReferenceDeclarations(text string) []designReference {\n@@ -86,3 +113,3 @@ func designReferenceDeclarations(text string) []designReference {\n \t\t\t\t\t}\n-\t\t\t\t\tblock = append(block, designReference{File: file, SHA256: sha, Governs: governs, Capture: capture})\n+\t\t\t\t\tblock = append(block, designReference{File: file, SHA256: sha, Governs: governs, Capture: capture, Accepted: acceptedDifferences(row[\"accepted_differences\"])})\n \t\t\t\t}\n@@ -127,2 +154,6 @@ func designReferenceImageGateNative(intentText string, role project.Role) error\n \n+// designReferenceInstruction tells the reviewer how to compare a screen with its reference and\n+// what a difference means for the verdict.\n+const designReferenceInstruction = \"For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image and compare them part by part: every element, its place, size, spacing, colour, text weight and icon. Within governs, everything the reference shows is required, and an element the reference does not show is a difference. Submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences) and list every difference you see within governs. Do not list sample data (names, counts, dates), the device's own status bar, or content that neither picture shows. When the entry's accepted_differences names a difference, write it with the exact words of its difference field. Every other difference is a defect, also when another sentence of the Intent or the existing code explains it: repair it, or submit changes with a blocking finding that names it. An approve verdict that lists any other difference is refused.\"\n+\n // designReferenceMaterialGuidance returns concise instructions and the kept acceptance captures\n@@ -135,3 +166,3 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance)\n \tvar b strings.Builder\n-\tb.WriteString(\"For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image, judge the built screen against governs, and submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences).\\n\")\n+\tb.WriteString(designReferenceInstruction + \"\\n\")\n \tif acc != nil && acc.Captures != nil && len(acc.Captures.Kept) > 0 {\n@@ -287,2 +318,3 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \trowInvalid := map[string]bool{}\n+\tlisted := map[string][]string{} // every difference the rows of a file list, once each\n \n@@ -342,2 +374,5 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\t\t\t\t\tdiffs = append(diffs, s)\n+\t\t\t\t\t\tif text := oneSpace(s); text != \"\" && !slices.Contains(listed[key], text) {\n+\t\t\t\t\t\t\tlisted[key] = append(listed[key], text)\n+\t\t\t\t\t\t}\n \t\t\t\t\t}\n@@ -378,2 +413,7 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\t}\n+\t\tfor _, text := range listed[key] {\n+\t\t\tif !slices.Contains(d.Accepted, text) {\n+\t\t\t\tproblems = append(problems, fmt.Sprintf(\"%sdesign reference %q: \\\"%s\\\"; repair it, or submit changes with a blocking finding that names it\", unacceptedDifferencePrefix, d.File, text))\n+\t\t\t}\n+\t\t}\n \t\tif !rowInvalid[key] {\n"
+   },
+   "review/independent.go": {
+    "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -713,2 +713,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R\n \t\t}\n+\t\tfor _, row := range verdict.DesignReferences {\n+\t\t\tfor _, difference := range row.Differences {\n+\t\t\t\tenv.Progress(fmt.Sprintf(\"kogen: review %d: accepted difference from %s: %s\", n, row.File, oneSpace(difference)))\n+\t\t\t}\n+\t\t}\n \t\treturn Result{Record: approved, Pass: final, Repairs: r.sess.RepairRounds, Environment: r.environment()}, false, nil\n"
+   },
+   "review/invalid.go": {
+    "patch": "--- a/review/invalid.go\n+++ b/review/invalid.go\n@@ -24,4 +24,4 @@ const changesWithoutBlockingPrefix = \"a changes verdict needs at least one block\n // Ordinary caps on recorded and displayed problems. The changes-without-blocking\n-// diagnostic keeps every note location and its correction route intact, and a capture\n-// mismatch keeps the kept capture it names.\n+// diagnostic keeps every note location and its correction route intact, a capture\n+// mismatch keeps the kept capture it names, and an unaccepted difference keeps its sentence.\n const (\n@@ -44,5 +44,5 @@ func cutRunes(s string, n int) string {\n // cappedProblems returns the first recordedProblemLines problems and any later\n-// changes-without-blocking diagnostic or capture mismatch, each cut at\n-// recordedProblemRunes runes with no marker (except those two, kept whole): the list the review_allowance event records and\n-// the external correction tells.\n+// changes-without-blocking diagnostic, capture mismatch or unaccepted difference, each cut at\n+// recordedProblemRunes runes with no marker (except those three, kept whole): the list the\n+// review_allowance event records and the external correction tells.\n func cappedProblems(problems []string) []string {\n@@ -50,3 +50,3 @@ func cappedProblems(problems []string) []string {\n \tfor i, p := range problems {\n-\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) {\n+\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) || strings.HasPrefix(p, unacceptedDifferencePrefix) {\n \t\t\tkept = append(kept, p)\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "an entry that accepts nothing is not judged",
+   "scenario": "A difference the entry does not accept refuses the approval",
+   "step": "Then picture-differences-need-a-recorded-decision: each approval is refused, naming \"a.png\" and quoting \"The icon tile is missing.\"",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -414,3 +414,3 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\tfor _, text := range listed[key] {\n-\t\t\tif !slices.Contains(d.Accepted, text) {\n+\t\t\tif len(d.Accepted) > 0 && !slices.Contains(d.Accepted, text) {\n \t\t\t\tproblems = append(problems, fmt.Sprintf(\"%sdesign reference %q: \\\"%s\\\"; repair it, or submit changes with a blocking finding that names it\", unacceptedDifferencePrefix, d.File, text))\n"
+    }
+   }
+  },
+  {
+   "name": "the refusal quotes every listed difference",
+   "scenario": "The refusal quotes only the difference that is not accepted",
+   "step": "And picture-differences-need-a-recorded-decision: no refusal quotes \"A Search button is shown; the picture has none.\"",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -414,3 +414,3 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\tfor _, text := range listed[key] {\n-\t\t\tif !slices.Contains(d.Accepted, text) {\n+\t\t\tif slices.ContainsFunc(listed[key], func(l string) bool { return !slices.Contains(d.Accepted, l) }) {\n \t\t\t\tproblems = append(problems, fmt.Sprintf(\"%sdesign reference %q: \\\"%s\\\"; repair it, or submit changes with a blocking finding that names it\", unacceptedDifferencePrefix, d.File, text))\n"
+    }
+   }
+  },
+  {
+   "name": "white space is compared exactly",
+   "scenario": "An accepted difference is approved, recorded and shown in the progress",
+   "step": "Then picture-differences-need-a-recorded-decision: each review ends with approve",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -374,3 +374,3 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)\n \t\t\t\t\t\tdiffs = append(diffs, s)\n-\t\t\t\t\t\tif text := oneSpace(s); text != \"\" && !slices.Contains(listed[key], text) {\n+\t\t\t\t\t\tif text := s; strings.TrimSpace(text) != \"\" && !slices.Contains(listed[key], text) {\n \t\t\t\t\t\t\tlisted[key] = append(listed[key], text)\n"
+    }
+   }
+  },
+  {
+   "name": "accepted differences are not shown in the progress",
+   "scenario": "An accepted difference is approved, recorded and shown in the progress",
+   "step": "And picture-differences-need-a-recorded-decision: the progress of each review has one accepted difference, the line \"kogen: review 1: accepted difference from a.png: A Search button is shown; the picture has none.\"",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -713,7 +713,2 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R\n \t\t}\n-\t\tfor _, row := range verdict.DesignReferences {\n-\t\t\tfor _, difference := range row.Differences {\n-\t\t\t\tenv.Progress(fmt.Sprintf(\"kogen: review %d: accepted difference from %s: %s\", n, row.File, oneSpace(difference)))\n-\t\t\t}\n-\t\t}\n \t\treturn Result{Record: approved, Pass: final, Repairs: r.sess.RepairRounds, Environment: r.environment()}, false, nil\n"
+    }
+   }
+  },
+  {
+   "name": "a plain string accepts the difference it holds",
+   "scenario": "A plain string accepts nothing",
+   "step": "Then picture-differences-need-a-recorded-decision: each approval is refused, naming \"a.png\" and quoting \"The icon tile is missing.\"",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -56,2 +56,5 @@ func oneSpace(s string) string { return strings.Join(strings.Fields(s), \" \") }\n func acceptedDifferences(raw any) []string {\n+\tif text, ok := raw.(string); ok {\n+\t\treturn []string{oneSpace(text)}\n+\t}\n \tlist, _ := raw.([]any)\n"
+    }
+   }
+  },
+  {
+   "name": "the instruction does not say what a difference means",
+   "scenario": "The reviewer is told what a difference means",
+   "step": "Then picture-differences-need-a-recorded-decision: the material of each review contains the text",
+   "files": {
+    "review/design_reference.go": {
+     "patch": "--- a/review/design_reference.go\n+++ b/review/design_reference.go\n@@ -166,3 +166,3 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance)\n \tvar b strings.Builder\n-\tb.WriteString(designReferenceInstruction + \"\\n\")\n+\tb.WriteString(\"For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image, judge the built screen against governs, and submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences).\\n\")\n \tif acc != nil && acc.Captures != nil && len(acc.Captures.Kept) > 0 {\n"
+    }
+   }
+  },
+  {
+   "name": "the correction for the reviewer cuts the refused differences",
+   "scenario": "Every difference that is not accepted reaches the reviewer whole",
+   "step": "Then picture-differences-need-a-recorded-decision: each refusal quotes every one of these differences whole",
+   "files": {
+    "review/invalid.go": {
+     "patch": "--- a/review/invalid.go\n+++ b/review/invalid.go\n@@ -50,3 +50,3 @@ func cappedProblems(problems []string) []string {\n \tfor i, p := range problems {\n-\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) || strings.HasPrefix(p, unacceptedDifferencePrefix) {\n+\t\tif strings.HasPrefix(p, changesWithoutBlockingPrefix) || strings.HasPrefix(p, captureMismatchPrefix) {\n \t\t\tkept = append(kept, p)\n"
+    }
+   }
+  }
+ ]
+}

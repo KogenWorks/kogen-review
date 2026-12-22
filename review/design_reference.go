@@ -33,6 +33,8 @@ type designReference struct {
 	SHA256  string `json:"sha256"`
 	Governs string `json:"governs"`
 	Capture string `json:"capture"`
+	// Accepted are the differences from the reference that the entry's accepted_differences names.
+	Accepted []string `json:"-"`
 }
 
 const designReferenceFence = "```kogen-design-reference"
@@ -41,10 +43,15 @@ const designReferenceFence = "```kogen-design-reference"
 // capture's. The reviewer needs the named capture, so cappedProblems keeps these whole.
 const captureMismatchPrefix = "comparison row does not match the kept capture: "
 
+// unacceptedDifferencePrefix opens the refusal of a difference the entry does not accept. The
+// reviewer needs every such difference, so cappedProblems keeps these whole.
+const unacceptedDifferencePrefix = "comparison row lists a difference that is not accepted: "
+
 // designReferenceDeclarations are the entries the approved Intent text declares in top-level
 // kogen-design-reference fenced blocks, in declaration order. Blocks nested inside outer fences,
 // unclosed blocks, and blocks that are not a JSON array of objects with string fields file,
-// sha256, governs, and capture (file non-blank) declare nothing.
+// sha256, governs, and capture (file non-blank) declare nothing. The optional
+// accepted_differences never affects whether an entry is declared (acceptedDifferences).
 func designReferenceDeclarations(text string) []designReference {
 	var out []designReference
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -84,7 +91,8 @@ func designReferenceDeclarations(text string) []designReference {
 						valid = false
 						break
 					}
-					block = append(block, designReference{File: file, SHA256: sha, Governs: governs, Capture: capture})
+					block = append(block, designReference{File: file, SHA256: sha, Governs: governs, Capture: capture,
+						Accepted: acceptedDifferences(row["accepted_differences"])})
 				}
 				if valid {
 					out = append(out, block...)
@@ -94,6 +102,29 @@ func designReferenceDeclarations(text string) []designReference {
 		i = end
 	}
 	return out
+}
+
+// acceptedDifferences are the difference strings of an entry's accepted_differences, an array of
+// objects with a string difference. A value of any other form, or an array that holds an element
+// of another form, accepts nothing.
+func acceptedDifferences(value any) []string {
+	list, _ := value.([]any)
+	var out []string
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		difference, ok := m["difference"].(string)
+		if !ok {
+			return nil
+		}
+		out = append(out, difference)
+	}
+	return out
+}
+
+// oneSpace is s without white space at its ends and with each run of white space as one space,
+// the form in which differences are compared and shown.
+func oneSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // designReferenceImageGateExternal stops External.Review before starting any executor session
@@ -133,7 +164,7 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance) 
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image, judge the built screen against governs, and submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences).\n")
+	b.WriteString("For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image and compare them part by part: every element, its place, size, spacing, colour, text weight and icon. Within governs, everything the reference shows is required, and an element the reference does not show is a difference. Submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences) and list every difference you see within governs. Do not list sample data (names, counts, dates), the device's own status bar, or content that neither picture shows. When the entry's accepted_differences names a difference, write it with the exact words of its difference field. Every other difference is a defect, also when another sentence of the Intent or the existing code explains it: repair it, or submit changes with a blocking finding that names it. An approve verdict that lists any other difference is refused.\n")
 	if acc != nil && acc.Captures != nil && len(acc.Captures.Kept) > 0 {
 		b.WriteString("Kept acceptance captures:\n")
 		for _, cap := range acc.Captures.Kept {
@@ -262,28 +293,30 @@ func captureMismatch(file, field string, kept verify.KeptCapture) string {
 }
 
 // designReferences validates submit_review's design_references against every kogen-design-reference
-// entry declared in the approved Intent. On non-approve verdicts, Intents without declarations and
-// a candidate that is not the tree of the pass under review (evaluate verifies it and returns the
-// new captures), it returns nil, nil, nil.
-func (r *run) designReferences(args map[string]any, verdict string, input []any) ([]DesignReference, []string, error) {
+// entry declared in the approved Intent, and refuses every difference of any row that the row's
+// entry does not accept. Besides the rows to record it returns the progress text of each accepted
+// difference. On non-approve verdicts, Intents without declarations and a candidate that is not
+// the tree of the pass under review (evaluate verifies it and returns the new captures), it returns
+// nothing.
+func (r *run) designReferences(args map[string]any, verdict string, input []any) (retained []DesignReference, accepted, problems []string, err error) {
 	if verdict != "approve" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	decls := designReferenceDeclarations(r.in.Intent.Text)
 	if len(decls) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	currentTree, err := candidateTree(r.in.Candidate)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if currentTree != r.pass.Tree {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	const shapeText = "design_references must be a JSON array of objects with file, reference_sha256, capture_sha256, capture_tree, same (yes or no) and differences (array of plain sentences)"
-	var problems []string
 	byFile := map[string]DesignReference{}
+	listed := map[string][]string{} // the differences of every row of a file
 	rowInvalid := map[string]bool{}
 
 	if raw, present := args["design_references"]; present && raw != nil {
@@ -324,6 +357,11 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 				}
 				var diffs []string
 				diffList, diffOK := diffRaw.([]any)
+				for _, d := range diffList {
+					if s, ok := d.(string); ok && oneSpace(s) != "" {
+						listed[key] = append(listed[key], oneSpace(s))
+					}
+				}
 				if !diffPresent || !diffOK {
 					rowProbs = append(rowProbs, fmt.Sprintf("design reference %q: differences must be a JSON array of strings", file))
 				} else {
@@ -368,13 +406,26 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 		}
 	}
 
-	var retained []DesignReference
 	for _, d := range decls {
 		key := cleanRefKey(d.File)
 		row, ok := byFile[key]
 		if !ok {
 			problems = append(problems, fmt.Sprintf("design reference %q has no comparison row: open both the reference file and the kept acceptance capture with view_image and submit a comparison row in design_references", d.File))
 			continue
+		}
+		for _, difference := range listed[key] {
+			if slices.ContainsFunc(d.Accepted, func(a string) bool { return oneSpace(a) == difference }) {
+				line := fmt.Sprintf("accepted difference from %s: %s", d.File, difference)
+				if !slices.Contains(accepted, line) {
+					accepted = append(accepted, line)
+				}
+				continue
+			}
+			problem := fmt.Sprintf("%sdesign reference %q: \"%s\"; repair it, or submit changes with a blocking finding that names it",
+				unacceptedDifferencePrefix, d.File, difference)
+			if !slices.Contains(problems, problem) {
+				problems = append(problems, problem)
+			}
 		}
 		if !rowInvalid[key] {
 			if strings.TrimSpace(d.SHA256) == "" || !strings.EqualFold(strings.TrimSpace(row.ReferenceSHA256), strings.TrimSpace(d.SHA256)) {
@@ -415,7 +466,7 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 		})
 	}
 	if len(problems) > 0 {
-		return nil, problems, nil
+		return nil, nil, problems, nil
 	}
-	return retained, nil, nil
+	return retained, accepted, nil, nil
 }

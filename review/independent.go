@@ -74,6 +74,9 @@ type Verdict struct {
 	// DesignReferences is the reviewer's visual comparison rows for kogen-design-reference
 	// entries of the approved Intent (none when the submission had none).
 	DesignReferences []DesignReference `json:"design_references,omitempty"`
+	// AcceptedDifferences is the progress text of each difference of an approval's comparison
+	// rows that the approved Intent accepts, shown when the approval is accepted.
+	AcceptedDifferences []string `json:"accepted_differences,omitempty"`
 }
 
 // Dropped is the number of blocking and of note findings a verdict's cut dropped.
@@ -710,6 +713,9 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 		approved := review
 		if err := env.Reviewed(approved); err != nil {
 			return Result{}, false, err
+		}
+		for _, line := range verdict.AcceptedDifferences {
+			env.Progress(fmt.Sprintf("kogen: review %d: %s", n, line))
 		}
 		return Result{Record: approved, Pass: final, Repairs: r.sess.RepairRounds, Environment: r.environment()}, false, nil
 	}
@@ -1581,7 +1587,7 @@ func (r *run) validateSubmission(args map[string]any, input []any) (*Verdict, []
 		return nil, nil, 0, err
 	}
 	problems = append(problems, reqProblems...)
-	designRefs, designProblems, err := r.designReferences(args, verdict, input)
+	designRefs, accepted, designProblems, err := r.designReferences(args, verdict, input)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -1650,7 +1656,7 @@ func (r *run) validateSubmission(args map[string]any, input []any) (*Verdict, []
 			r.sess.Listed = append(r.sess.Listed, q.Requirement)
 		}
 	}
-	return &Verdict{Verdict: verdict, CannotRepair: reason, Findings: findings, Dropped: dropped, Requirements: requirements, DesignReferences: designRefs}, nil, 0, nil
+	return &Verdict{Verdict: verdict, CannotRepair: reason, Findings: findings, Dropped: dropped, Requirements: requirements, DesignReferences: designRefs, AcceptedDifferences: accepted}, nil, 0, nil
 }
 
 // collapseFindings keeps the first of each group of findings with the same path, line, severity

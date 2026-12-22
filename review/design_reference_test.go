@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,12 +40,38 @@ func TestDesignReferenceDeclarations(t *testing.T) {
 		{"blank file", "```kogen-design-reference\n[{\"file\":\"  \",\"sha256\":\"abc\",\"governs\":\"x\",\"capture\":\"a.png\"}]\n```", 0},
 		{"malformed block ignored while valid block kept", "```kogen-design-reference\n[{\"file\":\"\"}]\n```\n\n" + one, 1},
 		{"no block", "Plain intent prose.", 0},
+		{"plain string as accepted_differences", strings.Replace(one, `}]`, `,"accepted_differences":"Narrower."}]`, 1), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := designReferenceDeclarations(tc.text)
 			if len(got) != tc.want {
 				t.Errorf("got %d declarations, want %d", len(got), tc.want)
+			}
+		})
+	}
+}
+
+func TestDesignReferenceAcceptedDifferences(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, field string
+		want        []string
+	}{
+		{"absent", "", nil},
+		{"objects", `,"accepted_differences":[{"difference":"One."},{"difference":"Two.","why":"x"}]`, []string{"One.", "Two."}},
+		{"plain string", `,"accepted_differences":"One."`, nil},
+		{"strings", `,"accepted_differences":["One."]`, nil},
+		{"one element of another form", `,"accepted_differences":[{"difference":"One."},"Two."]`, nil},
+		{"null element", `,"accepted_differences":[{"difference":"One."},null]`, nil},
+		{"non-string difference", `,"accepted_differences":[{"difference":1}]`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := designReferenceDeclarations("```kogen-design-reference\n" +
+				`[{"file":"a.png","sha256":"abc","governs":"x","capture":"a.png"` + tc.field + `}]` + "\n```\n")
+			if len(got) != 1 || !slices.Equal(got[0].Accepted, tc.want) {
+				t.Errorf("got %+v, want one declaration accepting %q", got, tc.want)
 			}
 		})
 	}
@@ -130,6 +157,8 @@ func TestDesignReferenceMaterialGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
+		"compare them part by part",
+		"An approve verdict that lists any other difference is refused.\n",
 		"view_image",
 		"governs",
 		"design_references",
@@ -210,8 +239,10 @@ func TestDesignReferenceValidation(t *testing.T) {
 			wantAccept: true,
 		},
 		{
-			name:   "same no with difference accepted and retained",
-			intent: intentText,
+			name: "same no with difference accepted and retained",
+			intent: "# Screen\n\n```kogen-design-reference\n" +
+				`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
+				`"accepted_differences":[{"difference":"Header padding is narrower."}]}]` + "\n```\n",
 			acc: &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
 				{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
 			}}},
