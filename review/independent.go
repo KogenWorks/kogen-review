@@ -1789,7 +1789,8 @@ const requirementSuffix = "cite a probe you ran with shell on the current tree t
 // {requirement, evidence, ref, met}. An approval needs evidence for every entry that shows it met:
 // a probe the native reviewer cites must have run in this review, on the current tree, succeeded
 // and named a file or directory of the candidate, and an acceptance scenario must have passed in
-// the pass under review of the current tree; an approval keeps every requirement an earlier
+// the pass under review of the current tree (acceptance has the one exception, for an external
+// reviewer that changed the tree); an approval keeps every requirement an earlier
 // submission of this review listed. It does not change Session.Listed: validate appends the
 // stored text of each requirement to it only when it accepts the submission. A changes verdict quotes each unmet requirement in a blocking
 // finding. A requirement is identified by its text without leading and trailing whitespace, each
@@ -2122,7 +2123,10 @@ func (e *evidenceCheck) probe(quoted, ref string, input []any) (string, error) {
 }
 
 // acceptance is the problem of a cited acceptance scenario that the pass under review does not
-// show passed on the current tree, or "".
+// show passed on the current tree, or "". An external reviewer cannot run the scenarios, so its
+// approval of a tree other than the pass's is not refused for the status a cited scenario had on
+// the older tree: evaluate verifies the changed tree first and the next verdict is judged on that
+// pass. A ref that identifies no scenario is refused all the same.
 func (e *evidenceCheck) acceptance(quoted, ref string) (string, error) {
 	pass := e.r.pass
 	cites := quoted + " cites acceptance \"" + ref + "\""
@@ -2133,20 +2137,12 @@ func (e *evidenceCheck) acceptance(quoted, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if pass.Tree != current {
+	older := pass.Tree != current
+	if older && !e.r.external {
 		return cites + ", whose result is of tree " + pass.Tree + ", not of the current tree " + current + ": an earlier result is history and does not establish the requirement on the current tree; " + requirementSuffix, nil
 	}
 	scenarios := pass.Acceptance.Scenarios
 	cited, ambiguous := citedScenarios(ref, scenarios)
-	for _, sc := range cited {
-		switch sc.Status {
-		case "passed":
-		case "failed":
-			return quoted + " cites acceptance scenario \"" + sc.Name + "\", which failed on the current tree: the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement", nil
-		default:
-			return quoted + " cites acceptance scenario \"" + sc.Name + "\", whose result on the current tree is " + sc.Status + ", not passed: " + requirementSuffix, nil
-		}
-	}
 	if len(cited) == 0 {
 		if len(ambiguous) > 0 {
 			names := make([]string, len(ambiguous))
@@ -2156,6 +2152,18 @@ func (e *evidenceCheck) acceptance(quoted, ref string) (string, error) {
 			return cites + ", which is ambiguous: it matches steps of several scenarios and names none of them (" + strings.Join(names, ", ") + "): name the scenario that exercises the requirement, or " + requirementSuffix, nil
 		}
 		return cites + ", which names no scenario of the acceptance result: name the scenario that exercises the requirement, or " + requirementSuffix, nil
+	}
+	if older {
+		return "", nil
+	}
+	for _, sc := range cited {
+		switch sc.Status {
+		case "passed":
+		case "failed":
+			return quoted + " cites acceptance scenario \"" + sc.Name + "\", which failed on the current tree: the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement", nil
+		default:
+			return quoted + " cites acceptance scenario \"" + sc.Name + "\", whose result on the current tree is " + sc.Status + ", not passed: " + requirementSuffix, nil
+		}
 	}
 	return "", nil
 }

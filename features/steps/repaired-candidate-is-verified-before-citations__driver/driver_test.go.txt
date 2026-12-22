@@ -1,0 +1,162 @@
+package contract
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-executor/core"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-loop/provider"
+	"github.com/KogenAI/kogen-review/review"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+// rcvScript is one scripted review: each round optionally edits app.txt and then approves with
+// one requirement citing an acceptance scenario; each verification gives S its scripted status.
+type rcvScript struct {
+	Reviewer string `json:"reviewer"` // external or native
+	Rounds   []struct {
+		Edit string `json:"edit"`
+		Cite string `json:"cite"`
+	} `json:"rounds"`
+	Verifications []string `json:"verifications"`
+}
+
+// rcvTold is one message to the reviewer after its opening, with the verifications run before it.
+type rcvTold struct {
+	Text          string `json:"text"`
+	Verifications int    `json:"verifications"`
+}
+
+type rcvReport struct {
+	Verdict       string    `json:"verdict"`
+	ApprovedTree  string    `json:"approved_tree"`
+	Stop          string    `json:"stop"`
+	Rounds        int       `json:"rounds"`
+	Told          []rcvTold `json:"told"`
+	Verifications int       `json:"verifications"`
+	Refused       int       `json:"refused"`
+	Trees         []string  `json:"trees"` // of the pass under review, then of every verification
+}
+
+var errRCVEnded = errors.New("the scripted reviewer has no further round")
+
+type rcvEnv struct {
+	*fakeEnv
+	in     *review.Input
+	script rcvScript
+	out    rcvReport
+}
+
+// pass is a pass of the current tree in which S has the status and T passed; both share a step.
+func (e *rcvEnv) pass(status string) (verify.Pass, error) {
+	tree, err := e.in.Candidate.Repo.Tree(e.in.Candidate.Start, nil)
+	if err != nil {
+		return verify.Pass{}, err
+	}
+	e.out.Trees = append(e.out.Trees, tree)
+	steps := []verify.StepRecord{{Keyword: "Given ", Text: "a shared step"}}
+	return verify.Pass{N: len(e.out.Trees), Clean: true, Green: status == "passed", Tree: tree, Acceptance: &verify.Acceptance{
+		Scenarios: []verify.ScenarioResult{{Name: "S", Status: status, Steps: steps}, {Name: "T", Status: "passed", Steps: steps}},
+	}}, nil
+}
+
+func (e *rcvEnv) Verify(context.Context) (verify.Pass, error) {
+	n := e.out.Verifications
+	if n >= len(e.script.Verifications) {
+		return verify.Pass{}, errors.New("the script has no further verification")
+	}
+	e.out.Verifications++
+	return e.pass(e.script.Verifications[n])
+}
+
+// next records the message that opens a round and returns the round's edit and approval.
+func (e *rcvEnv) next(message string) (edit, approval string, err error) {
+	if e.out.Rounds > 0 {
+		e.out.Told = append(e.out.Told, rcvTold{Text: message, Verifications: e.out.Verifications})
+	}
+	if e.out.Rounds == len(e.script.Rounds) {
+		return "", "", errRCVEnded
+	}
+	round := e.script.Rounds[e.out.Rounds]
+	e.out.Rounds++
+	b, err := json.Marshal(map[string]any{"verdict": "approve", "findings": []any{}, "requirements": []any{
+		map[string]any{"requirement": "R1", "evidence": "acceptance", "ref": round.Cite, "met": true}}})
+	return round.Edit, string(b), err
+}
+
+// Request answers one request of the native reviewer.
+func (e *rcvEnv) Request(_ context.Context, r review.Request) (*provider.Response, []any, error) {
+	last, _ := r.Input[len(r.Input)-1].(map[string]any)
+	message, ok := last["output"].(string)
+	if !ok {
+		message, _ = last["content"].(string)
+	}
+	edit, approval, err := e.next(message)
+	if err != nil {
+		return nil, nil, err
+	}
+	resp := submitReview(approval)
+	if edit != "" {
+		args, err := json.Marshal(map[string]string{"path": "app.txt", "content": edit})
+		if err != nil {
+			return nil, nil, err
+		}
+		resp.Items = append([]map[string]any{{"type": "function_call", "call_id": "call-edit", "name": "write_file", "arguments": string(args)}}, resp.Items...)
+	}
+	return resp, r.Input, nil
+}
+
+func TestRepairedCandidateDriver(t *testing.T) {
+	in, h := newReview(t)
+	e := &rcvEnv{fakeEnv: h, in: &in}
+	if err := json.Unmarshal([]byte(os.Getenv("RCV_SCRIPT")), &e.script); err != nil {
+		t.Fatal(err)
+	}
+	first, err := e.pass("passed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Evidence.Pass = first
+
+	var res review.Result
+	if e.script.Reviewer == "external" {
+		x := &fakeExecutor{t: t}
+		in.Tools.Round = func(ctx context.Context, sess executor.Session, input executor.Input) (executor.RoundResult, error) {
+			edit, approval, err := e.next(input.Feedback)
+			if err != nil {
+				return executor.RoundResult{}, err
+			}
+			if edit != "" {
+				writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), edit)
+			}
+			x.results = append(x.results, structured(approval))
+			return sess.Round(ctx, input)
+		}
+		res, err = review.NewExternal(x, externalDescriptor(), 8).Review(context.Background(), in, e)
+	} else {
+		res, err = review.Independent{}.Review(context.Background(), in, e)
+	}
+	if err != nil {
+		e.out.Stop = err.Error()
+	} else {
+		e.out.Verdict, e.out.ApprovedTree = res.Record.Verdict, res.Record.Tree
+	}
+	for _, event := range eventsNamed(t, h, "review_allowance") {
+		if event["why"] == "rejected_verdict" {
+			e.out.Refused++
+		}
+	}
+	e.out.Told = core.NonNil(e.out.Told)
+	b, err := json.Marshal(e.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("RCV_REPORT"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

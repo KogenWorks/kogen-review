@@ -1,0 +1,71 @@
+{
+  "correct": {
+    "files": {
+      "review/independent.go": {
+        "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -1789,7 +1789,8 @@\n // {requirement, evidence, ref, met}. An approval needs evidence for every entry that shows it met:\n // a probe the native reviewer cites must have run in this review, on the current tree, succeeded\n // and named a file or directory of the candidate, and an acceptance scenario must have passed in\n-// the pass under review of the current tree; an approval keeps every requirement an earlier\n+// the pass under review of the current tree (an external reviewer's approval of a tree not yet\n+// verified only has to name one); an approval keeps every requirement an earlier\n // submission of this review listed. It does not change Session.Listed: validate appends the\n // stored text of each requirement to it only when it accepts the submission. A changes verdict quotes each unmet requirement in a blocking\n // finding. A requirement is identified by its text without leading and trailing whitespace, each\n@@ -2122,7 +2123,9 @@\n }\n \n // acceptance is the problem of a cited acceptance scenario that the pass under review does not\n-// show passed on the current tree, or \"\".\n+// show passed on the current tree, or \"\". Only Kogen runs the scenarios, so an external reviewer\n+// that repaired the candidate can cite only the older tree's result: the citation then has to name\n+// a scenario, evaluate verifies the changed tree, and the next approval is judged on that pass.\n func (e *evidenceCheck) acceptance(quoted, ref string) (string, error) {\n \tpass := e.r.pass\n \tcites := quoted + \" cites acceptance \\\"\" + ref + \"\\\"\"\n@@ -2133,11 +2136,15 @@\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n-\tif pass.Tree != current {\n+\tolder := pass.Tree != current\n+\tif older && !e.r.external {\n \t\treturn cites + \", whose result is of tree \" + pass.Tree + \", not of the current tree \" + current + \": an earlier result is history and does not establish the requirement on the current tree; \" + requirementSuffix, nil\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n \tcited, ambiguous := citedScenarios(ref, scenarios)\n+\tif older && len(cited) > 0 {\n+\t\treturn \"\", nil\n+\t}\n \tfor _, sc := range cited {\n \t\tswitch sc.Status {\n \t\tcase \"passed\":\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "the approval of the changed tree ends the review",
+      "scenario": "An external repair with an older citation takes two rounds",
+      "step": "Then repaired-candidate-is-verified-before-citations: the review ends with approve of the last verified tree after 2 rounds and 1 verification",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -709,7 +709,7 @@\n \t// Rows count only for the pass they were checked against: none are checked on an edited tree,\n \t// and a verification run here has captures the reviewer has not compared.\n \tuncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified || len(verdict.DesignReferences) == 0)\n-\tif tree == seen && final.Green && final.Tree == tree && !uncompared {\n+\tif (tree == seen || r.external) && final.Green && final.Tree == tree && !uncompared {\n \t\tapproved := review\n \t\tif err := env.Reviewed(approved); err != nil {\n \t\t\treturn Result{}, false, err\n"
+        }
+      }
+    },
+    {
+      "name": "an external citation is never judged by its result",
+      "scenario": "A failed verification reaches the external reviewer and then contradicts its citation",
+      "step": "And repaired-candidate-is-verified-before-citations: message 3 to the reviewer refuses the approval with \"which failed on the current tree\" after 1 verification",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -2142,7 +2142,7 @@\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n \tcited, ambiguous := citedScenarios(ref, scenarios)\n-\tif older && len(cited) > 0 {\n+\tif e.r.external && len(cited) > 0 {\n \t\treturn \"\", nil\n \t}\n \tfor _, sc := range cited {\n"
+        }
+      }
+    },
+    {
+      "name": "a scenario that failed on the older tree still refuses",
+      "scenario": "A second external repair is verified although the cited scenario failed before it",
+      "step": "Then repaired-candidate-is-verified-before-citations: the review ends with approve of the last verified tree after 3 rounds and 2 verifications",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -2142,9 +2142,6 @@\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n \tcited, ambiguous := citedScenarios(ref, scenarios)\n-\tif older && len(cited) > 0 {\n-\t\treturn \"\", nil\n-\t}\n \tfor _, sc := range cited {\n \t\tswitch sc.Status {\n \t\tcase \"passed\":\n"
+        }
+      }
+    },
+    {
+      "name": "an unknown citation is accepted on a changed tree",
+      "scenario": "A citation that identifies no scenario is refused at once on a changed tree",
+      "step": "Then repaired-candidate-is-verified-before-citations: message 2 to the reviewer refuses the approval with \"names no scenario of the acceptance result\" after 0 verifications",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -2142,7 +2142,7 @@\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n \tcited, ambiguous := citedScenarios(ref, scenarios)\n-\tif older && len(cited) > 0 {\n+\tif older && len(ambiguous) == 0 {\n \t\treturn \"\", nil\n \t}\n \tfor _, sc := range cited {\n"
+        }
+      }
+    },
+    {
+      "name": "an ambiguous citation is accepted on a changed tree",
+      "scenario": "A citation that identifies no scenario is refused at once on a changed tree",
+      "step": "And repaired-candidate-is-verified-before-citations: message 3 to the reviewer refuses the approval with \"which is ambiguous\" after 0 verifications",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -2142,7 +2142,7 @@\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n \tcited, ambiguous := citedScenarios(ref, scenarios)\n-\tif older && len(cited) > 0 {\n+\tif older && len(cited)+len(ambiguous) > 0 {\n \t\treturn \"\", nil\n \t}\n \tfor _, sc := range cited {\n"
+        }
+      }
+    },
+    {
+      "name": "a native citation of an older tree is accepted",
+      "scenario": "A native reviewer that cites an older result is refused as before",
+      "step": "Then repaired-candidate-is-verified-before-citations: message 2 to the reviewer refuses the approval with \"whose result is of tree\" after 0 verifications",
+      "files": {
+        "review/independent.go": {
+          "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -2137,7 +2137,7 @@\n \t\treturn \"\", err\n \t}\n \tolder := pass.Tree != current\n-\tif older && !e.r.external {\n+\tif older && false {\n \t\treturn cites + \", whose result is of tree \" + pass.Tree + \", not of the current tree \" + current + \": an earlier result is history and does not establish the requirement on the current tree; \" + requirementSuffix, nil\n \t}\n \tscenarios := pass.Acceptance.Scenarios\n"
+        }
+      }
+    }
+  ]
+}
