@@ -17,6 +17,10 @@ var promptFiles embed.FS
 // SubmitReviewTool is the reviewer's submission tool.
 const SubmitReviewTool = "submit_review"
 
+// SilencingRule is the review rule on comments, annotations and lint configuration that silence a
+// check; the native reviewer's instructions and the external review task both carry it.
+const SilencingRule = "Repair what a check reports; never add a comment or annotation that silences a check, and never change a lint configuration, unless the approved Intent permits that exact rule and file. When the Intent permits one, check that the reason it gives is true for the code or configuration it covers; when it is false, remove the silence and repair the code, or report a blocking finding."
+
 // LimitRaises is the review rule on raised timeouts, retries and limits; the native reviewer's
 // instructions and the external review task both carry it.
 const LimitRaises = "Limit raises: a change that raises a timeout, deadline, retry or attempt count, size or count limit, or wait duration (in code, configuration, tests or scripts, including go test -timeout, Playwright or cucumber timeouts and ExUnit timeouts) is a blocking finding unless the Intent, or a profile cited in the change, shows that the extra work is needed and cannot be removed. The finding names the file:line, the old and new value, and asks for the profile or a speed-up. Lowering a limit, or adding a new bound where none existed, is not flagged by this rule."
@@ -78,7 +82,7 @@ func promptFile(name string) string {
 // ReviewerInstructions are the native reviewer's instructions, byte for byte what the model
 // receives: the reviewer prompt and the limit-raise rule.
 func ReviewerInstructions() string {
-	return promptFile("reviewer") + "\n" + StaleRedundantRule + "\n" + LimitRaises + "\n" + RequirementsRule + "\n" + recordedProbeRule + "\n" + SharedTestSupportRule + "\n" + ProbeInputsRule + "\n" + RefreshRule + "\n" + nativeUnsupportedClaimsRule + "\n"
+	return promptFile("reviewer") + "\n" + StaleRedundantRule + "\n" + SilencingRule + "\n" + LimitRaises + "\n" + RequirementsRule + "\n" + recordedProbeRule + "\n" + SharedTestSupportRule + "\n" + ProbeInputsRule + "\n" + RefreshRule + "\n" + nativeUnsupportedClaimsRule + "\n"
 }
 
 // ReviewerToolDefinitions returns the model-facing definition of each named tool, in order: the

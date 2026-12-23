@@ -34,6 +34,7 @@ const reviewPartsTask = "# Review task\n\n" +
 
 const reviewTaskTail = "Repair concrete defects within the approved Intent with your tools; protected paths cannot be edited. Maintenance preferences are non-blocking notes.\n" +
 	StaleRedundantRule + "\n" +
+	SilencingRule + "\n" +
 	LimitRaises + "\n" +
 	RequirementsRule + "\n" +
 	SharedTestSupportRule + "\n" +

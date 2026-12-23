@@ -184,7 +184,7 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {
 	if strings.Contains(text, reviewerOldSentence) || strings.Count(text, reviewerBatchParagraph) != 1 {
 		t.Fatal("reviewer must replace exactly the old batching sentence")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "850495c7bd68a61671cb84cccaa2463791ae9357a4fae93cb55feb5a99a2ade0" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "26c7e3ccc0a81ad35190aa4b5b599b925129c358cf67e163c74914fb6756f131" {
 		t.Fatalf("reviewer hash = %s", got)
 	}
 	data, err := os.ReadFile("testdata/defs_golden.json")
@@ -234,6 +234,23 @@ func TestExternalReviewTaskCarriesTheRequirementsRule(t *testing.T) {
 	for name, task := range map[string]string{"reviewTask": reviewTask, "reviewPartsTask": reviewPartsTask} {
 		if strings.Count(task, RequirementsRule) != 1 || !strings.Contains(task, LimitRaises+"\n"+RequirementsRule+"\n"+SharedTestSupportRule+"\n"+ProbeInputsRule+"\n"+unsupportedClaimsRule+"\n"+final) {
 			t.Errorf("%s does not carry the requirements rule after the limit rule and the new final sentence", name)
+		}
+	}
+}
+
+// TestEveryReviewTextCarriesTheSilencingRuleBeforeTheLimitRule pins the rule on silenced checks:
+// each review text carries both sentences once, as one line directly before the limit rule.
+func TestEveryReviewTextCarriesTheSilencingRuleBeforeTheLimitRule(t *testing.T) {
+	const first = "Repair what a check reports; never add a comment or annotation that silences a check, and never change a lint configuration, unless the approved Intent permits that exact rule and file."
+	const second = "When the Intent permits one, check that the reason it gives is true for the code or configuration it covers; when it is false, remove the silence and repair the code, or report a blocking finding."
+	for name, text := range map[string]string{"instructions": ReviewerInstructions(), "on_demand": Prompt(true), "reviewTask": reviewTask, "reviewPartsTask": reviewPartsTask} {
+		for _, sentence := range []string{first, second} {
+			if got := strings.Count(text, sentence); got != 1 {
+				t.Errorf("%s: got %d copies, want 1 of %q", name, got, sentence)
+			}
+		}
+		if !strings.Contains(text, "\n"+first+" "+second+"\nLimit raises:") {
+			t.Errorf("%s: got no silencing line directly before the limit rule, want one", name)
 		}
 	}
 }

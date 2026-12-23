@@ -1,0 +1,90 @@
+{
+ "correct": {
+  "files": {
+   "review/policy.go": {
+    "patch": "diff --git a/review/policy.go b/review/policy.go\nindex a881e94..08b9ee3 100644\n--- a/review/policy.go\n+++ b/review/policy.go\n@@ -19,2 +19,6 @@ const SubmitReviewTool = \"submit_review\"\n \n+// SilencedChecksRule is the review rule on comments and lint configuration that silence a check; the\n+// native reviewer's instructions and the external review task both carry it.\n+const SilencedChecksRule = \"Repair what a check reports; never add a comment or annotation that silences a check, and never change a lint configuration, unless the approved Intent permits that exact rule and file. When the Intent permits one, check that the reason it gives is true for the code or configuration it covers; when it is false, remove the silence and repair the code, or report a blocking finding.\"\n+\n // LimitRaises is the review rule on raised timeouts, retries and limits; the native reviewer's\n@@ -80,3 +84,3 @@ func promptFile(name string) string {\n func ReviewerInstructions() string {\n-\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n+\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + SilencedChecksRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n }\n"
+   },
+   "review/parts.go": {
+    "patch": "diff --git a/review/parts.go b/review/parts.go\nindex 08f6873..c3ba5bd 100644\n--- a/review/parts.go\n+++ b/review/parts.go\n@@ -36,2 +36,3 @@ const reviewTaskTail = \"Repair concrete defects within the approved Intent with\n \tStaleRedundantRule + \"\\n\" +\n+\tSilencedChecksRule + \"\\n\" +\n \tLimitRaises + \"\\n\" +\n"
+   },
+   "review/policy_test.go": {
+    "patch": "diff --git a/review/policy_test.go b/review/policy_test.go\nindex 87808d5..5a70b0a 100644\n--- a/review/policy_test.go\n+++ b/review/policy_test.go\n@@ -186,3 +186,3 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {\n \t}\n-\tif got := fmt.Sprintf(\"%x\", sha256.Sum256([]byte(text))); got != \"850495c7bd68a61671cb84cccaa2463791ae9357a4fae93cb55feb5a99a2ade0\" {\n+\tif got := fmt.Sprintf(\"%x\", sha256.Sum256([]byte(text))); got != \"26c7e3ccc0a81ad35190aa4b5b599b925129c358cf67e163c74914fb6756f131\" {\n \t\tt.Fatalf(\"reviewer hash = %s\", got)\n@@ -240,2 +240,16 @@ func TestExternalReviewTaskCarriesTheRequirementsRule(t *testing.T) {\n \n+// TestSilencedChecksRuleStandsBeforeTheLimitRule pins the rule on silenced checks: each review\n+// text carries it once, directly before the rule on raised limits.\n+func TestSilencedChecksRuleStandsBeforeTheLimitRule(t *testing.T) {\n+\tconst want = \"Repair what a check reports; never add a comment or annotation that silences a check, and never change a lint configuration, unless the approved Intent permits that exact rule and file. When the Intent permits one, check that the reason it gives is true for the code or configuration it covers; when it is false, remove the silence and repair the code, or report a blocking finding.\"\n+\tfor name, text := range map[string]string{\"instructions\": ReviewerInstructions(), \"on_demand\": Prompt(true), \"reviewTask\": reviewTask, \"reviewPartsTask\": reviewPartsTask} {\n+\t\tif got := strings.Count(text, want); got != 1 {\n+\t\t\tt.Errorf(\"%s: got the silenced checks rule %d times, want 1\", name, got)\n+\t\t}\n+\t\tif !strings.Contains(text, \"\\n\"+want+\"\\n\"+LimitRaises+\"\\n\") {\n+\t\t\tt.Errorf(\"%s: got the silenced checks rule elsewhere, want it directly before the limit rule\", name)\n+\t\t}\n+\t}\n+}\n+\n // TestProbeInputsRuleKeepsProbesOutsideTheCandidateTree pins the probe-inputs rule: temporary\n"
+   },
+   "review/testdata/prompts_golden.json": {
+    "patch": "diff --git a/review/testdata/prompts_golden.json b/review/testdata/prompts_golden.json\nindex 177be7e..f80295e 100644\n--- a/review/testdata/prompts_golden.json\n+++ b/review/testdata/prompts_golden.json\n@@ -2,4 +2,4 @@\n   \"reviewer\": {\n-    \"bytes\": 13651,\n-    \"sha256\": \"d31897035dcc02c84e99a4c830addc9985591a21fda3ec9b3c5630a481857c01\"\n+    \"bytes\": 14034,\n+    \"sha256\": \"e995cd460be6736862ea9e8174a729775f87647cc1fd0824344a53fa57f36a76\"\n   }\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "the native instructions lack the rule",
+   "scenario": "A native reviewer's instructions carry the rule",
+   "step": "Then review-judges-permitted-silencing: every text given to the reviewer contains each sentence exactly once",
+   "files": {
+    "review/policy.go": {
+     "patch": "diff --git a/review/policy.go b/review/policy.go\nindex 08b9ee3..8cce6b3 100644\n--- a/review/policy.go\n+++ b/review/policy.go\n@@ -84,3 +84,3 @@ func promptFile(name string) string {\n func ReviewerInstructions() string {\n-\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + SilencedChecksRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n+\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n }\n"
+    }
+   }
+  },
+  {
+   "name": "the external task lacks the rule",
+   "scenario": "The task of an external review in one session carries the rule",
+   "step": "Then review-judges-permitted-silencing: every text given to the reviewer contains each sentence exactly once",
+   "files": {
+    "review/parts.go": {
+     "patch": "diff --git a/review/parts.go b/review/parts.go\nindex c3ba5bd..08f6873 100644\n--- a/review/parts.go\n+++ b/review/parts.go\n@@ -36,3 +36,2 @@ const reviewTaskTail = \"Repair concrete defects within the approved Intent with\n \tStaleRedundantRule + \"\\n\" +\n-\tSilencedChecksRule + \"\\n\" +\n \tLimitRaises + \"\\n\" +\n"
+    }
+   }
+  },
+  {
+   "name": "the parts task lacks the rule",
+   "scenario": "The task of every part of an external review carries the rule",
+   "step": "Then review-judges-permitted-silencing: every text given to the reviewer contains each sentence exactly once",
+   "files": {
+    "review/external.go": {
+     "patch": "diff --git a/review/external.go b/review/external.go\nindex 0c8e87b..b45b9a0 100644\n--- a/review/external.go\n+++ b/review/external.go\n@@ -197,3 +197,3 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro\n \tin, env := v.in, v.env\n-\tstable := authority + \"\\n\" + reviewPartsTask\n+\tstable := authority + \"\\n\" + strings.Replace(reviewPartsTask, SilencedChecksRule+\"\\n\", \"\", 1)\n \t// A large generated file is checked against its regenerating command before anything is\n"
+    }
+   }
+  },
+  {
+   "name": "the on_demand instructions drop the rule",
+   "scenario": "The on_demand instructions carry the rule",
+   "step": "Then review-judges-permitted-silencing: every text given to the reviewer contains each sentence exactly once",
+   "files": {
+    "review/prompt.go": {
+     "patch": "diff --git a/review/prompt.go b/review/prompt.go\nindex a828bdd..130c9a6 100644\n--- a/review/prompt.go\n+++ b/review/prompt.go\n@@ -26,2 +26,3 @@ func Prompt(onDemand bool) string {\n \t}\n+\ttext = strings.Replace(text, SilencedChecksRule+\"\\n\", \"\", 1)\n \ttext = strings.Replace(text, PartsRule, OnDemandRule, 1)\n"
+    }
+   }
+  },
+  {
+   "name": "the native instructions carry the rule after the rule on raised limits",
+   "scenario": "A native reviewer's instructions carry the rule",
+   "step": "And review-judges-permitted-silencing: in every text the two sentences are one line directly before the line starting \"Limit raises:\"",
+   "files": {
+    "review/policy.go": {
+     "patch": "diff --git a/review/policy.go b/review/policy.go\nindex 08b9ee3..13599cd 100644\n--- a/review/policy.go\n+++ b/review/policy.go\n@@ -84,3 +84,3 @@ func promptFile(name string) string {\n func ReviewerInstructions() string {\n-\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + SilencedChecksRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n+\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + LimitRaises + \"\\n\" + SilencedChecksRule + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n }\n"
+    }
+   }
+  },
+  {
+   "name": "the external task changes another sentence",
+   "scenario": "The task of an external review in one session carries the rule",
+   "step": "And review-judges-permitted-silencing: with that line taken out every text has the SHA-256 it had before this change, \"91e0e8a64f9fd79125071d13b963ae0325288afb97f03a2ab8f6468574895ae1\"",
+   "files": {
+    "review/parts.go": {
+     "patch": "diff --git a/review/parts.go b/review/parts.go\nindex c3ba5bd..b0a1bd5 100644\n--- a/review/parts.go\n+++ b/review/parts.go\n@@ -34,3 +34,3 @@ const reviewPartsTask = \"# Review task\\n\\n\" +\n \n-const reviewTaskTail = \"Repair concrete defects within the approved Intent with your tools; protected paths cannot be edited. Maintenance preferences are non-blocking notes.\\n\" +\n+const reviewTaskTail = \"Repair concrete defects within the approved Intent with your tools; protected paths cannot be edited. Maintenance preferences and silenced checks are non-blocking notes.\\n\" +\n \tStaleRedundantRule + \"\\n\" +\n"
+    }
+   }
+  },
+  {
+   "name": "the native instructions change the reviewer prompt too",
+   "scenario": "A native reviewer's instructions carry the rule",
+   "step": "And review-judges-permitted-silencing: with that line taken out every text has the SHA-256 it had before this change, \"0416566c3053b74644464b04d737ecc92906bf8c9a948b4b8911b96333dbd009\"",
+   "files": {
+    "review/policy.go": {
+     "patch": "diff --git a/review/policy.go b/review/policy.go\nindex 08b9ee3..1d85899 100644\n--- a/review/policy.go\n+++ b/review/policy.go\n@@ -84,3 +84,3 @@ func promptFile(name string) string {\n func ReviewerInstructions() string {\n-\treturn promptFile(\"reviewer\") + \"\\n\" + StaleRedundantRule + \"\\n\" + SilencedChecksRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n+\treturn promptFile(\"reviewer\") + \"Never silence a check.\\n\" + StaleRedundantRule + \"\\n\" + SilencedChecksRule + \"\\n\" + LimitRaises + \"\\n\" + RequirementsRule + \"\\n\" + recordedProbeRule + \"\\n\" + SharedTestSupportRule + \"\\n\" + ProbeInputsRule + \"\\n\" + RefreshRule + \"\\n\" + nativeUnsupportedClaimsRule + \"\\n\"\n }\n"
+    }
+   }
+  }
+ ]
+}
