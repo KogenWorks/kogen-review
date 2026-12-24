@@ -2,10 +2,14 @@ package review
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-executor/core"
@@ -38,6 +42,10 @@ type designReference struct {
 }
 
 const designReferenceFence = "```kogen-design-reference"
+
+// screenReviewBlock is the part of the authority that only a screen review has.
+const screenReviewBlock = "# Screen review\n" +
+	"The verification pass you were given ran the acceptance scenarios and the checks and kept the captures. Judge the screen from the approved picture, the kept capture and the source. Run no acceptance scenario, no UI test, no simulator command and no full test suite. Cite the passed scenario or the source as evidence. After a repair, verification runs outside this review.\n\n"
 
 // captureMismatchPrefix opens the refusal of a row whose capture hash or tree is not the kept
 // capture's. The reviewer needs the named capture, so cappedProblems keeps these whole.
@@ -175,6 +183,28 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance) 
 	}
 	b.WriteString("\n")
 	return b.String()
+}
+
+// screenReviewGuidance returns screenReviewBlock for a screen review, or "" for every other
+// review. A screen review is one whose approved Intent declares a kogen-design-reference entry
+// and whose checkout at root holds scripts/screen as a regular file with an execute bit, tracked
+// or not.
+func screenReviewGuidance(intentText, root string) (string, error) {
+	if len(designReferenceDeclarations(intentText)) == 0 {
+		return "", nil
+	}
+	info, err := os.Lstat(filepath.Join(root, "scripts", "screen"))
+	// ENOTDIR is a checkout whose scripts is a file, so it holds no scripts/screen.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", nil
+	}
+	return screenReviewBlock, nil
 }
 
 func cleanRefKey(path string) string {

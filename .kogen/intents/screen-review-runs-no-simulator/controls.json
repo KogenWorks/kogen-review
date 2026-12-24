@@ -1,0 +1,72 @@
+{
+ "correct": {
+  "files": {
+   "review/screen.go": "package review\n\nimport (\n\t\"errors\"\n\t\"io/fs\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"syscall\"\n)\n\n// screenReviewTask is what the task of a screen review adds.\nconst screenReviewTask = \"# Screen review\\n\" +\n\t\"The verification pass you were given ran the acceptance scenarios and the checks and kept the captures. Judge the screen from the approved picture, the kept capture and the source. Run no acceptance scenario, no UI test, no simulator command and no full test suite. Cite the passed scenario or the source as evidence. After a repair, verification runs outside this review.\\n\\n\"\n\n// screenReview reports whether in is a screen review: its Intent declares a design reference and\n// its checkout holds an executable file scripts/screen.\nfunc screenReview(in Input) (bool, error) {\n\tif len(designReferenceDeclarations(in.Intent.Text)) == 0 {\n\t\treturn false, nil\n\t}\n\tinfo, err := os.Stat(filepath.Join(in.Candidate.Root, \"scripts\", \"screen\"))\n\tif errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {\n\t\treturn false, nil\n\t}\n\tif err != nil {\n\t\treturn false, err\n\t}\n\treturn info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0, nil\n}\n",
+   "review/material.go": {
+    "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -306,6 +306,13 @@ func MaterialOf(in Input) (MaterialSet, error) {\n \t\tauthority += \"For each explicit kogen-locked-copy obligation, observe the candidate at the specified surface and record what the cited evidence shows, not the approved expectations. Include its requirement row with the observed surface, exact visible copy, accessible role and accessible name together in rendered (surface, copy, role, name).\\n\\n\"\n \t}\n \tauthority += designReferenceMaterialGuidance(in.Intent.Text, pass.Acceptance)\n+\tscreen, err := screenReview(in)\n+\tif err != nil {\n+\t\treturn MaterialSet{}, err\n+\t}\n+\tif screen {\n+\t\tauthority += screenReviewTask\n+\t}\n \n \tresults := pass.Results()\n \tsharedLine, err := sharedTestSupportLine(repo, c.Start, pass.Tree, catalog)\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "a script that is not executable makes a screen review",
+   "scenario": "screen-review-runs-no-simulator: the built-in reviewer is told to run no simulator on a screen review",
+   "step": "And screen-review-runs-no-simulator: every other review gets its task without the block, byte for byte the same",
+   "files": {
+    "review/screen.go": {
+     "patch": "--- a/review/screen.go\n+++ b/review/screen.go\n@@ -25,5 +25,5 @@ func screenReview(in Input) (bool, error) {\n \tif err != nil {\n \t\treturn false, err\n \t}\n-\treturn info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0, nil\n+\treturn info.Mode().IsRegular(), nil\n }\n"
+    }
+   }
+  },
+  {
+   "name": "a design reference alone makes a screen review",
+   "scenario": "screen-review-runs-no-simulator: an external reviewer is told to run no simulator on a screen review",
+   "step": "Then screen-review-runs-no-simulator: the task of the screen review holds this block:",
+   "files": {
+    "review/screen.go": {
+     "patch": "--- a/review/screen.go\n+++ b/review/screen.go\n@@ -20,7 +20,7 @@ func screenReview(in Input) (bool, error) {\n \t}\n \tinfo, err := os.Stat(filepath.Join(in.Candidate.Root, \"scripts\", \"screen\"))\n \tif errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {\n-\t\treturn false, nil\n+\t\treturn true, nil\n \t}\n \tif err != nil {\n \t\treturn false, err\n"
+    }
+   }
+  },
+  {
+   "name": "a screen script alone makes a screen review",
+   "scenario": "screen-review-runs-no-simulator: the built-in reviewer is told to run no simulator on a screen review",
+   "step": "And screen-review-runs-no-simulator: every other review gets its task without the block, byte for byte the same",
+   "files": {
+    "review/screen.go": {
+     "patch": "--- a/review/screen.go\n+++ b/review/screen.go\n@@ -15,9 +15,6 @@ const screenReviewTask = \"# Screen review\\n\" +\n // screenReview reports whether in is a screen review: its Intent declares a design reference and\n // its checkout holds an executable file scripts/screen.\n func screenReview(in Input) (bool, error) {\n-\tif len(designReferenceDeclarations(in.Intent.Text)) == 0 {\n-\t\treturn false, nil\n-\t}\n \tinfo, err := os.Stat(filepath.Join(in.Candidate.Root, \"scripts\", \"screen\"))\n \tif errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {\n \t\treturn false, nil\n"
+    }
+   }
+  },
+  {
+   "name": "the built-in reviewer does not get the block",
+   "scenario": "screen-review-runs-no-simulator: the built-in reviewer is told to run no simulator on a screen review",
+   "step": "Then screen-review-runs-no-simulator: the task of the screen review holds this block:",
+   "files": {
+    "review/independent.go": {
+     "patch": "--- a/review/independent.go\n+++ b/review/independent.go\n@@ -346,6 +346,7 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e\n \t// A review is a fresh conversation: the unfinished observations of an earlier review that\n \t// ended without a verdict are not carried into it (Env.Prepare; its archives stay in\n \t// custody).\n+\tm.Authority = strings.Replace(m.Authority, screenReviewTask, \"\", 1)\n \tinput, err := env.Prepare(pass.Tree, m, role, ReviewerInstructions(), tools, diagnostic)\n \tif err != nil {\n \t\treturn Result{}, err\n"
+    }
+   }
+  },
+  {
+   "name": "the external reviewer does not get the block",
+   "scenario": "screen-review-runs-no-simulator: an external reviewer is told to run no simulator on a screen review",
+   "step": "Then screen-review-runs-no-simulator: the task of the screen review holds this block:",
+   "files": {
+    "review/external.go": {
+     "patch": "--- a/review/external.go\n+++ b/review/external.go\n@@ -145,7 +145,7 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er\n \t}\n \t// The caller's diagnostic data and the staged plan context follow the authority, exactly as\n \t// the native reviewer receives them; never the builder's replay, progress or reasoning.\n-\tauthority := m.Authority\n+\tauthority := strings.Replace(m.Authority, screenReviewTask, \"\", 1)\n \tfor _, item := range in.Evidence.Diagnostic {\n \t\tauthority += \"\\n\" + core.DiagnosticText(item) + \"\\n\"\n \t}\n"
+    }
+   }
+  },
+  {
+   "name": "a review in parts loses the block",
+   "scenario": "screen-review-runs-no-simulator: an external reviewer is told to run no simulator on a screen review",
+   "step": "Then screen-review-runs-no-simulator: the task of the screen review holds this block:",
+   "files": {
+    "review/external.go": {
+     "patch": "--- a/review/external.go\n+++ b/review/external.go\n@@ -195,7 +195,7 @@ func reviewStop(detail string) *sys.Error {\n // Mandatory material that leaves no room for source stops before anything is sent.\n func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, authority string, whole int, dir string) (Result, error) {\n \tin, env := v.in, v.env\n-\tstable := authority + \"\\n\" + reviewPartsTask\n+\tstable := strings.Replace(authority, screenReviewTask, \"\", 1) + \"\\n\" + reviewPartsTask\n \t// A large generated file is checked against its regenerating command before anything is\n \t// written or sent: a different output is a blocking finding.\n \tgenerated, err := generatedCandidates(in, pass.Tree, m)\n"
+    }
+   }
+  }
+ ]
+}

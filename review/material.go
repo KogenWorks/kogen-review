@@ -24,7 +24,8 @@ import (
 // Intent and the verification evidence (the green pass and the configured commands).
 //
 // The authority (the Intent, its feature and model, the README, the testing rules, the
-// protection and the configured commands) is always delivered verbatim. The candidate's source
+// protection and the configured commands) is always delivered verbatim, and for a screen review
+// (design_reference.go) it says to run no simulator. The candidate's source
 // (the check results, the diff of existing and deleted paths against the start HEAD, with a hunk
 // that has a long line shown by its pieces (shorten.go), and the
 // complete text of added files) goes inline in the opening message when the
@@ -306,6 +307,11 @@ func MaterialOf(in Input) (MaterialSet, error) {
 		authority += "For each explicit kogen-locked-copy obligation, observe the candidate at the specified surface and record what the cited evidence shows, not the approved expectations. Include its requirement row with the observed surface, exact visible copy, accessible role and accessible name together in rendered (surface, copy, role, name).\n\n"
 	}
 	authority += designReferenceMaterialGuidance(in.Intent.Text, pass.Acceptance)
+	screen, err := screenReviewGuidance(in.Intent.Text, c.Root)
+	if err != nil {
+		return MaterialSet{}, err
+	}
+	authority += screen
 
 	results := pass.Results()
 	sharedLine, err := sharedTestSupportLine(repo, c.Start, pass.Tree, catalog)
