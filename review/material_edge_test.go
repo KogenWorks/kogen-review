@@ -338,3 +338,27 @@ func TestMaterialPartsNameTheirContinuingByteRange(t *testing.T) {
 		t.Error("the slices joined in order differ from the source")
 	}
 }
+
+func TestMaterialWithoutAcceptanceFeature(t *testing.T) {
+	const feature = ".kogen/intents/test/acceptance.feature"
+	r := newEdgeRepo(t)
+	r.write("removed", "removed\n")
+	start := r.commit("start", nil)
+	r.remove("removed")
+	r.remove(feature)
+	r.commit("candidate", nil)
+	_, tree, m := r.material(start)
+	const want = "# acceptance.feature\n\nThis Intent has no acceptance scenarios: it is a pure removal verified by its one-time proofs.\n\n\n# Project instructions (README.md)"
+	if !strings.Contains(m.Authority, want) {
+		t.Errorf("authority: got %q, want it to contain %q", m.Authority, want)
+	}
+	// A directory in the feature's place exists but cannot be read, for any user.
+	if e := os.Mkdir(filepath.Join(r.root, feature), 0755); e != nil {
+		t.Fatal(e)
+	}
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start, Tree: tree}
+	_, e := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}})
+	if e == nil {
+		t.Error("unreadable feature: got no error, want one")
+	}
+}

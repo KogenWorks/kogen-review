@@ -42,6 +42,9 @@ const MaterialPartBytes = 6000
 // base64 text.
 const replacementsNotice = ": it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file"
 
+// noFeatureNotice is the authority's acceptance section of an Intent without acceptance.feature.
+const noFeatureNotice = "This Intent has no acceptance scenarios: it is a pure removal verified by its one-time proofs."
+
 // MaterialSet is what the reviewer reads about one green pass.
 type MaterialSet struct {
 	// Authority is the stable part: the approved contract and the commands.
@@ -269,8 +272,11 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		modelText = "\n# model.qnt\n\n" + unreadableNotice(modelPath, err) + "\n"
 	}
+	// A pure-removal Intent has no acceptance.feature. Only an absent file says so.
 	feature, err := readFile(c.Root, project.FeaturePath(in.Intent.Slug))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		feature = []byte(noFeatureNotice + "\n")
+	} else if err != nil {
 		return MaterialSet{}, err
 	}
 	readme := "(no README.md)"

@@ -1,0 +1,78 @@
+package review_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-review/review"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+func TestZZFeaturelessProbe(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = root
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s: %v", args, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		must(os.MkdirAll(filepath.Dir(p), 0755))
+		must(os.WriteFile(p, []byte(text), 0644))
+	}
+	run("init", "-q")
+	write("README.md", "README body\n")
+	write("removed.txt", "removed\n")
+	run("add", "-A")
+	run("commit", "-qm", "start")
+	start := run("rev-parse", "HEAD")
+	must(os.Remove(filepath.Join(root, "removed.txt")))
+	run("add", "-A")
+	run("commit", "-qm", "candidate")
+	tree := run("rev-parse", "HEAD^{tree}")
+
+	type result struct {
+		Authority string `json:"authority"`
+		Error     string `json:"error"`
+	}
+	results := map[string]result{}
+	build := func(name string) {
+		m, err := review.MaterialOf(review.Input{
+			Candidate: review.Candidate{Root: root, Repo: git.New(root, nil), Start: start, Tree: tree},
+			Intent:    review.Intent{Slug: "test"},
+			Evidence:  review.Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+		})
+		r := result{Authority: m.Authority}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		results[name] = r
+	}
+	const feature = ".kogen/intents/test/acceptance.feature"
+	build("absent")
+	must(os.MkdirAll(filepath.Join(root, feature), 0755))
+	build("unreadable")
+	must(os.Remove(filepath.Join(root, feature)))
+	write(feature, "Feature: test\n")
+	build("readable")
+	data, err := json.Marshal(results)
+	must(err)
+	must(os.WriteFile(os.Getenv("FEATURELESS_OUT"), data, 0644))
+}
