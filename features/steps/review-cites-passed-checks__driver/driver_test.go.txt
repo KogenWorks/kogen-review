@@ -1,0 +1,267 @@
+package contract
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-executor/core"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-loop/provider"
+	"github.com/KogenAI/kogen-review/review"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+type rcpcScript struct {
+	Mode         string   `json:"mode"`
+	Reviewer     string   `json:"reviewer"`
+	Checks       []string `json:"checks"`
+	ExternalEdit bool     `json:"external_edit"`
+	Rounds       []struct {
+		Edit     string `json:"edit"`
+		Evidence string `json:"evidence"`
+		Ref      string `json:"ref"`
+	} `json:"rounds"`
+	Verifications []struct {
+		Name   string `json:"name"`
+		Status int    `json:"status"`
+	} `json:"verifications"`
+}
+
+type rcpcTold struct {
+	Text          string `json:"text"`
+	Verifications int    `json:"verifications"`
+}
+
+type rcpcCase struct {
+	Accepted bool     `json:"accepted"`
+	Problems []string `json:"problems"`
+}
+
+type rcpcReport struct {
+	Instructions  string              `json:"instructions,omitempty"`
+	EvidenceEnum  []string            `json:"evidence_enum,omitempty"`
+	ExternalBrief string              `json:"external_brief,omitempty"`
+	Cases         map[string]rcpcCase `json:"cases,omitempty"`
+	Verdict       string              `json:"verdict,omitempty"`
+	ApprovedTree  string              `json:"approved_tree,omitempty"`
+	Stop          string              `json:"stop,omitempty"`
+	Rounds        int                 `json:"rounds,omitempty"`
+	Told          []rcpcTold          `json:"told,omitempty"`
+	Verifications int                 `json:"verifications,omitempty"`
+	Trees         []string            `json:"trees,omitempty"`
+	PassResults   []string            `json:"pass_results,omitempty"`
+}
+
+var errRCPCEnded = errors.New("the scripted reviewer has no further round")
+
+type rcpcEnv struct {
+	*fakeEnv
+	in     *review.Input
+	script rcpcScript
+	out    rcpcReport
+}
+
+func (e *rcpcEnv) pass(failName string, failStatus int) (verify.Pass, error) {
+	tree, err := e.in.Candidate.Repo.Tree(e.in.Candidate.Start, nil)
+	if err != nil {
+		return verify.Pass{}, err
+	}
+	e.out.Trees = append(e.out.Trees, tree)
+	checks := make([]verify.CommandResult, 0, len(e.script.Checks))
+	var failing []string
+	green := true
+	for _, name := range e.script.Checks {
+		status := 0
+		if name == failName && failStatus != 0 {
+			status = failStatus
+			green = false
+			failing = append(failing, "check:"+name)
+		}
+		checks = append(checks, verify.CommandResult{Name: name, Command: "check " + name, Status: status})
+	}
+	return verify.Pass{N: len(e.out.Trees), Clean: true, Green: green, Tree: tree, Checks: checks, Failing: failing}, nil
+}
+
+func (e *rcpcEnv) Verify(context.Context) (verify.Pass, error) {
+	n := e.out.Verifications
+	if n >= len(e.script.Verifications) {
+		return verify.Pass{}, errors.New("the script has no further verification")
+	}
+	v := e.script.Verifications[n]
+	e.out.Verifications++
+	p, err := e.pass(v.Name, v.Status)
+	if err != nil {
+		return verify.Pass{}, err
+	}
+	e.out.PassResults = append(e.out.PassResults, p.Results())
+	return p, nil
+}
+
+func (e *rcpcEnv) next(message string) (edit, approval string, err error) {
+	if e.out.Rounds > 0 {
+		e.out.Told = append(e.out.Told, rcpcTold{Text: message, Verifications: e.out.Verifications})
+	}
+	if e.out.Rounds == len(e.script.Rounds) {
+		return "", "", errRCPCEnded
+	}
+	round := e.script.Rounds[e.out.Rounds]
+	e.out.Rounds++
+	b, err := json.Marshal(map[string]any{
+		"verdict":  "approve",
+		"findings": []any{},
+		"requirements": []any{
+			map[string]any{"requirement": "R1", "evidence": round.Evidence, "ref": round.Ref, "met": true},
+		},
+	})
+	return round.Edit, string(b), err
+}
+
+func (e *rcpcEnv) Request(_ context.Context, r review.Request) (*provider.Response, []any, error) {
+	last, _ := r.Input[len(r.Input)-1].(map[string]any)
+	message, ok := last["output"].(string)
+	if !ok {
+		message, _ = last["content"].(string)
+	}
+	edit, approval, err := e.next(message)
+	if err != nil {
+		return nil, nil, err
+	}
+	resp := submitReview(approval)
+	if edit != "" {
+		args, err := json.Marshal(map[string]string{"path": "app.txt", "content": edit})
+		if err != nil {
+			return nil, nil, err
+		}
+		resp.Items = append([]map[string]any{{"type": "function_call", "call_id": "call-edit", "name": "write_file", "arguments": string(args)}}, resp.Items...)
+	}
+	return resp, r.Input, nil
+}
+
+func writeRCPCReport(t *testing.T, out rcpcReport) {
+	t.Helper()
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("RCPC_REPORT"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewCitesPassedChecksDriver(t *testing.T) {
+	var script rcpcScript
+	if err := json.Unmarshal([]byte(os.Getenv("RCPC_SCRIPT")), &script); err != nil {
+		t.Fatal(err)
+	}
+
+	switch script.Mode {
+	case "policy":
+		def := review.ReviewerToolDefinitions(review.SubmitReviewTool)[0]
+		params, _ := def["parameters"].(map[string]any)
+		props, _ := params["properties"].(map[string]any)
+		reqs, _ := props["requirements"].(map[string]any)
+		items, _ := reqs["items"].(map[string]any)
+		itemProps, _ := items["properties"].(map[string]any)
+		ev, _ := itemProps["evidence"].(map[string]any)
+		rawEnum, _ := ev["enum"].([]any)
+		var enum []string
+		for _, v := range rawEnum {
+			if s, ok := v.(string); ok {
+				enum = append(enum, s)
+			}
+		}
+		in, h := newReview(t)
+		x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"approve","findings":[]}`)}}
+		if _, err := review.NewExternal(x, externalDescriptor(), 8).Review(context.Background(), in, h); err != nil {
+			t.Fatal(err)
+		}
+		brief := ""
+		if len(x.tasks) > 0 {
+			brief = x.tasks[0].Brief.Stable + "\n" + x.tasks[0].Brief.Dynamic
+		}
+		writeRCPCReport(t, rcpcReport{
+			Instructions:  review.ReviewerInstructions(),
+			EvidenceEnum:  enum,
+			ExternalBrief: brief,
+		})
+
+	case "validate":
+		cases := map[string]rcpcCase{}
+		runCase := func(name string, configure func(in *review.Input), evidence, ref string) {
+			in, h := newReview(t)
+			in.Evidence.Pass.Checks = []verify.CommandResult{
+				{Name: script.Checks[0], Command: "check " + script.Checks[0], Status: 0},
+				{Name: script.Checks[1], Command: "check " + script.Checks[1], Status: 0},
+			}
+			in.Evidence.Pass.Green = true
+			if configure != nil {
+				configure(&in)
+			}
+			args := map[string]any{
+				"verdict":  "approve",
+				"findings": []any{},
+				"requirements": []any{
+					map[string]any{"requirement": "R1", "evidence": evidence, "ref": ref, "met": true},
+				},
+			}
+			v, problems, err := review.Validate(in, h, args, nil)
+			if err != nil {
+				t.Fatalf("case %s: %v", name, err)
+			}
+			cases[name] = rcpcCase{Accepted: v != nil, Problems: core.NonNil(problems)}
+		}
+		runCase("passed", nil, "check", script.Checks[1])
+		runCase("empty_checks", func(in *review.Input) { in.Evidence.Pass.Checks = nil }, "check", script.Checks[1])
+		runCase("stale_native", func(in *review.Input) { in.Evidence.Pass.Tree = otherTree }, "check", script.Checks[1])
+		runCase("blank_ref", nil, "check", "   ")
+		runCase("unknown_ref", nil, "check", "no-such-check")
+		runCase("nonzero_status", func(in *review.Input) { in.Evidence.Pass.Checks[1].Status = 1 }, "check", script.Checks[1])
+		runCase("failing", func(in *review.Input) { in.Evidence.Pass.Failing = []string{"check:" + script.Checks[1]} }, "check", script.Checks[1])
+		runCase("unknown_evidence", nil, "maybe", "t")
+		writeRCPCReport(t, rcpcReport{Cases: cases})
+
+	case "review":
+		in, h := newReview(t)
+		e := &rcpcEnv{fakeEnv: h, in: &in, script: script}
+		first, err := e.pass("", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Evidence.Pass = first
+		if script.ExternalEdit {
+			writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), otherText)
+		}
+		var res review.Result
+		if script.Reviewer == "external" {
+			x := &fakeExecutor{t: t}
+			in.Tools.Round = func(ctx context.Context, sess executor.Session, input executor.Input) (executor.RoundResult, error) {
+				edit, approval, err := e.next(input.Feedback)
+				if err != nil {
+					return executor.RoundResult{}, err
+				}
+				if edit != "" {
+					writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), edit)
+				}
+				x.results = append(x.results, structured(approval))
+				return sess.Round(ctx, input)
+			}
+			res, err = review.NewExternal(x, externalDescriptor(), 8).Review(context.Background(), in, e)
+		} else {
+			res, err = review.Independent{}.Review(context.Background(), in, e)
+		}
+		if err != nil {
+			e.out.Stop = err.Error()
+		} else {
+			e.out.Verdict, e.out.ApprovedTree = res.Record.Verdict, res.Record.Tree
+		}
+		e.out.Told = core.NonNil(e.out.Told)
+		writeRCPCReport(t, e.out)
+
+	default:
+		t.Fatalf("unknown mode %q", script.Mode)
+	}
+}

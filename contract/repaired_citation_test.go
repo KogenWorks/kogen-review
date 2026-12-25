@@ -134,3 +134,96 @@ func TestExternalRepairCitingNoScenarioIsRefusedBeforeVerification(t *testing.T)
 	assertContains(t, "second message", inputs[1].Feedback, "names no scenario of the acceptance result")
 	assertContains(t, "third message", inputs[2].Feedback, "which is ambiguous")
 }
+
+// citingCheck is a submit_review approval whose one requirement cites the check ref.
+func citingCheck(ref string) string {
+	return `{"verdict":"approve","findings":[],"requirements":[{"requirement":"R1","evidence":"check","ref":"` + ref + `","met":true}]}`
+}
+
+// checkPass is pass n of tree with configured checks "vet" (passed) and "go-test" (with status).
+func checkPass(n int, tree string, goTestStatus int) verify.Pass {
+	var failing []string
+	if goTestStatus != 0 {
+		failing = []string{"check:go-test"}
+	}
+	return verify.Pass{
+		N:     n,
+		Clean: true,
+		Green: goTestStatus == 0,
+		Tree:  tree,
+		Checks: []verify.CommandResult{
+			{Name: "vet", Command: "go vet ./...", Status: 0},
+			{Name: "go-test", Command: "go test ./...", Status: goTestStatus},
+		},
+		Failing: failing,
+	}
+}
+
+// repairExternalChecks runs an external review of a candidate whose pass has configured checks passed.
+func repairExternalChecks(t *testing.T, in review.Input, h *fakeEnv, rounds ...repairRound) (review.Result, []executor.Input, error) {
+	t.Helper()
+	in.Evidence.Pass = checkPass(1, greenTree, 0)
+	x := &fakeExecutor{t: t}
+	for _, r := range rounds {
+		x.results = append(x.results, structured(r.verdict))
+	}
+	next := 0
+	in.Tools.Round = func(ctx context.Context, sess executor.Session, input executor.Input) (executor.RoundResult, error) {
+		if next < len(rounds) && rounds[next].edit != "" {
+			writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), rounds[next].edit)
+		}
+		next++
+		return sess.Round(ctx, input)
+	}
+	res, err := review.NewExternal(x, externalDescriptor(), 8).Review(context.Background(), in, h)
+	return res, x.inputs, err
+}
+
+func TestExternalRepairCitingPassedCheckIsVerifiedFirst(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	verified := checkPass(2, otherTree, 0)
+	h.verifies = []verify.Pass{verified}
+	res, inputs, err := repairExternalChecks(t, in, h, repairRound{otherText, citingCheck("go-test")}, repairRound{"", citingCheck("go-test")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "rounds", len(inputs), 2)
+	eq(t, "verifications left", len(h.verifies), 0)
+	eq(t, "verdict", res.Record.Verdict, "approve")
+	eq(t, "approved tree", res.Record.Tree, otherTree)
+	assertNoRefusal(t, h, inputs)
+	assertContains(t, "second message", inputs[1].Feedback, "# Check results of the final pass\n\n"+verified.Results())
+	assertContains(t, "second message", inputs[1].Feedback, repairListedHeader)
+}
+
+func TestExternalRedCheckThenContradictsCitation(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	h.verifies = []verify.Pass{checkPass(2, otherTree, 1)}
+	_, inputs, err := repairExternalChecks(t, in, h,
+		repairRound{otherText, citingCheck("go-test")}, repairRound{"", citingCheck("go-test")}, repairRound{"", blockedVerdict})
+	wantError(t, "blocked", err, "candidate", "review_blocked")
+	eq(t, "rounds", len(inputs), 3)
+	eq(t, "verifications left", len(h.verifies), 0)
+	for _, want := range []string{"Final verification of your repairs failed", "fixture feedback of pass 2"} {
+		assertContains(t, "second message", inputs[1].Feedback, want)
+	}
+	if strings.Contains(inputs[1].Feedback, "whose result is of tree") {
+		t.Errorf("second message: got %q, want no refusal of the older result", inputs[1].Feedback)
+	}
+	assertContains(t, "third message", inputs[2].Feedback, `cites check "go-test", which failed on the current tree`)
+}
+
+// Verify is not scripted: fakeEnv fails the test when the review verifies anything.
+func TestExternalRepairCitingUnknownCheckIsRefusedBeforeVerification(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	_, inputs, err := repairExternalChecks(t, in, h,
+		repairRound{otherText, citingCheck("no-such-check")}, repairRound{"", blockedVerdict})
+	wantError(t, "blocked", err, "candidate", "review_blocked")
+	eq(t, "rounds", len(inputs), 2)
+	assertContains(t, "second message", inputs[1].Feedback, "Not a valid verdict:")
+	assertContains(t, "second message", inputs[1].Feedback, "vet")
+	assertContains(t, "second message", inputs[1].Feedback, "go-test")
+}

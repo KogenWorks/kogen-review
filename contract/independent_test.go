@@ -823,7 +823,7 @@ func TestIndependentExhaustedRejectionShowsEveryVerdict(t *testing.T) {
 	deepEq(t, "exhausted-native progress", shownRejections(h), want)
 }
 
-const repairListedHeader = "\n\nRequirements already listed in this review (your next approval must list each of them, with this text and with evidence observed on the current tree):"
+const repairListedHeader = "\n\nRequirements already listed in this review (your next approval must list each of them, with this text and with evidence on the current tree; cite a passed configured check by name with evidence \"check\" rather than re-running the full suite):"
 
 // repairFeedback runs a native review whose candidate changed after the first approval and
 // returns the feedback of its second request.
@@ -861,6 +861,31 @@ func TestIndependentRepairFeedbackListsRequirementsAfterGreenPass(t *testing.T) 
 	got := repairFeedback(t, twoRequirements, greenRepairPass)
 	if !strings.HasSuffix(got, "do not restart the whole critique."+repairListedHeader+"\n- R1\n- R2") {
 		t.Errorf("feedback: %q", got)
+	}
+}
+
+// TestIndependentRepairFeedbackIncludesCheckResultsOnGreenPass pins that a green final pass with
+// configured checks appends "# Check results of the final pass" and pass.Results() before the
+// listed requirements block.
+func TestIndependentRepairFeedbackIncludesCheckResultsOnGreenPass(t *testing.T) {
+	t.Parallel()
+	var pass verify.Pass
+	got := repairFeedback(t, twoRequirements, func() []verify.Pass {
+		pass = verify.Pass{
+			N:     2,
+			Clean: true,
+			Green: true,
+			Tree:  otherTree,
+			Checks: []verify.CommandResult{
+				{Name: "vet", Command: "go vet ./...", Status: 0},
+				{Name: "go-test", Command: "go test ./...", Status: 0},
+			},
+		}
+		return []verify.Pass{pass}
+	})
+	wantSuffix := "do not restart the whole critique.\n\n# Check results of the final pass\n\n" + pass.Results() + repairListedHeader + "\n- R1\n- R2"
+	if !strings.HasSuffix(got, wantSuffix) {
+		t.Errorf("feedback: got %q, want suffix %q", got, wantSuffix)
 	}
 }
 

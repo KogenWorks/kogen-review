@@ -40,7 +40,7 @@ const reviewTaskTail = "Repair concrete defects within the approved Intent with 
 	SharedTestSupportRule + "\n" +
 	ProbeInputsRule + "\n" +
 	unsupportedClaimsRule + "\n" +
-	"Finish with the structured verdict: verdict approve or changes, findings {path, line, severity blocking|note, message} and requirements {requirement, evidence test|acceptance|probe|none, ref, met}. A changes verdict needs a blocking finding; an approve verdict has none. Kogen verifies any contents you changed and tells you the actual results."
+	"Finish with the structured verdict: verdict approve or changes, findings {path, line, severity blocking|note, message} and requirements {requirement, evidence test|acceptance|check|probe|none, ref, met}. A changes verdict needs a blocking finding; an approve verdict has none. Kogen verifies any contents you changed and tells you the actual results."
 
 // reviewCeiling is the inclusive ceiling of one external review prompt.
 const reviewCeiling = tools.InputBudgetBytes

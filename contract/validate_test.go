@@ -162,7 +162,7 @@ func TestValidateRefusesAVerdictWithUnreadParts(t *testing.T) {
 // a blocking finding, and the accepted verdict carries the entries.
 func TestValidateChecksTheRequirementsOfAVerdict(t *testing.T) {
 	t.Parallel()
-	const shape = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
+	const shape = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, check, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
 	row := func(n int, why string) string { return fmt.Sprintf("requirements row %d: %s; %s", n, why, shape) }
 	const noEvidence = `requirement "R1" has no evidence: probe it with shell against the candidate before the verdict`
 	const notMet = `requirement "R1" is not met: repair it, or submit changes with a blocking finding that quotes it`
@@ -198,15 +198,16 @@ func TestValidateChecksTheRequirementsOfAVerdict(t *testing.T) {
 		{approve(`[{"requirement":"","evidence":"test","ref":"t","met":true}]`), nil, row(1, "requirement must be a non-empty string"), 0},
 		{approve(`[{"requirement":" \t\n","evidence":"test","ref":"t","met":true}]`), nil, row(1, "requirement must be a non-empty string"), 0},
 		{approve(`[{"requirement":"  Totals are rounded  ","evidence":"test","ref":"t","met":true}]`), nil, "", 1},
-		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"maybe","ref":"t","met":true}]`), nil, row(1, "evidence must be test, acceptance, probe or none"), 0},
+		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"maybe","ref":"t","met":true}]`), nil, row(1, "evidence must be test, acceptance, check, probe or none"), 0},
 		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"test","ref":"","met":true}]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("test", "   ", "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("acceptance", `\t`, "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
+		{approve(`[` + entry("check", "   ", "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("probe", `\n`, "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("test", "  t  ", "true") + `]`), nil, "", 1},
 		{approve(`[{"requirement":"R1","evidence":"test","ref":42,"met":true}]`), nil, row(1, "ref must be a string, and a ref is required unless evidence is none"), 0},
 		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"test","ref":"t","met":"true"}]`), nil, row(1, "met must be a boolean"), 0},
-		{approve(`[` + entry("test", "t", "true") + `,{"requirement":"PRIVATE_REVIEW_MARKER"}]`), nil, row(2, "evidence must be test, acceptance, probe or none"), 0},
+		{approve(`[` + entry("test", "t", "true") + `,{"requirement":"PRIVATE_REVIEW_MARKER"}]`), nil, row(2, "evidence must be test, acceptance, check, probe or none"), 0},
 		{approve(`[` + entry("none", "", "false") + `]`), nil, notMet, 0},
 		{approve(`[` + entry("test", "t", "false") + `]`), nil, notMet, 0},
 		{approve(`[` + entry("probe", "sh probe.sh", "true") + `]`), nil, noProbe, 0},
@@ -347,6 +348,108 @@ func TestValidateJudgesRequirementEvidenceOnTheCurrentTree(t *testing.T) {
 		t.Fatalf("validate-evidence locked retention: not accepted: %v %v", problems, err)
 	}
 	deepEq(t, "validate-evidence locked retained rendered", verdict.Requirements[0].Rendered, map[string]any{"surface": "app dialog", "copy": "Save", "role": "button", "name": "Save"})
+}
+
+// TestValidateJudgesCheckEvidence pins check-evidence validation through review.Validate:
+// a passed check on the current tree is accepted, while empty checks, a stale native tree,
+// a blank or unknown ref (listing the pass check names), a nonzero Status, or Failing (either
+// the check name or "check:<name>") are refused.
+func TestValidateJudgesCheckEvidence(t *testing.T) {
+	t.Parallel()
+	approve := func(ref string) string {
+		return `{"verdict":"approve","findings":[],"requirements":[{"requirement":"R1","evidence":"check","ref":"` + ref + `","met":true}]}`
+	}
+	for _, tc := range []struct {
+		name      string
+		configure func(*review.Input)
+		ref       string
+		accepted  bool
+		want      []string
+	}{
+		{
+			name:     "passed",
+			ref:      "go-test",
+			accepted: true,
+		},
+		{
+			name: "empty checks",
+			configure: func(in *review.Input) {
+				in.Evidence.Pass.Checks = nil
+			},
+			ref:  "go-test",
+			want: []string{"no configured check results"},
+		},
+		{
+			name: "stale native tree",
+			configure: func(in *review.Input) {
+				in.Evidence.Pass.Tree = otherTree
+			},
+			ref:  "go-test",
+			want: []string{"whose result is of tree", otherTree, greenTree},
+		},
+		{
+			name: "blank ref",
+			ref:  "   ",
+			want: []string{"a ref is required unless evidence is none"},
+		},
+		{
+			name: "unknown ref lists pass checks",
+			ref:  "no-such-check",
+			want: []string{"vet", "go-test"},
+		},
+		{
+			name: "nonzero status",
+			configure: func(in *review.Input) {
+				in.Evidence.Pass.Checks[1].Status = 1
+			},
+			ref:  "go-test",
+			want: []string{"failed on the current tree", "exit status 1"},
+		},
+		{
+			name: "failing by check prefix",
+			configure: func(in *review.Input) {
+				in.Evidence.Pass.Failing = []string{"check:go-test"}
+			},
+			ref:  "go-test",
+			want: []string{"failed on the current tree"},
+		},
+		{
+			name: "failing by check name",
+			configure: func(in *review.Input) {
+				in.Evidence.Pass.Failing = []string{"go-test"}
+			},
+			ref:  "go-test",
+			want: []string{"failed on the current tree"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in, h := newReview(t)
+			in.Evidence.Pass.Checks = []verify.CommandResult{
+				{Name: "vet", Command: "go vet ./...", Status: 0},
+				{Name: "go-test", Command: "go test ./...", Status: 0},
+			}
+			in.Evidence.Pass.Green = true
+			if tc.configure != nil {
+				tc.configure(&in)
+			}
+			verdict, problems, err := review.Validate(in, h, decodeArgs(t, approve(tc.ref)), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eq(t, "validate-check accepted", verdict != nil, tc.accepted)
+			if tc.accepted {
+				eq(t, "validate-check problems", len(problems), 0)
+				return
+			}
+			joined := strings.Join(problems, "; ")
+			for _, sub := range tc.want {
+				if !strings.Contains(joined, sub) {
+					t.Errorf("validate-check %s: got %q, want substring %q", tc.name, joined, sub)
+				}
+			}
+		})
+	}
 }
 
 // lockedMissing is the problem of a locked copy obligation with no requirements row.
