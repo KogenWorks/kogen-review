@@ -55,23 +55,32 @@ func TestDesignReferenceDeclarations(t *testing.T) {
 func TestDesignReferenceAcceptedDifferences(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, field string
-		want        []string
+		name, field   string
+		want          []acceptedDifference
+		wantMalformed bool
 	}{
-		{"absent", "", nil},
-		{"objects", `,"accepted_differences":[{"difference":"One."},{"difference":"Two.","why":"x"}]`, []string{"One.", "Two."}},
-		{"plain string", `,"accepted_differences":"One."`, nil},
-		{"strings", `,"accepted_differences":["One."]`, nil},
-		{"one element of another form", `,"accepted_differences":[{"difference":"One."},"Two."]`, nil},
-		{"null element", `,"accepted_differences":[{"difference":"One."},null]`, nil},
-		{"non-string difference", `,"accepted_differences":[{"difference":1}]`, nil},
+		{"absent", "", nil, false},
+		{"null", `,"accepted_differences":null`, nil, false},
+		{"empty array", `,"accepted_differences":[]`, nil, false},
+		{"valid objects", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},{"difference":"Two.","decision":"dec-2@3"}]`, []acceptedDifference{{Difference: "One.", Decision: "dec-1"}, {Difference: "Two.", Decision: "dec-2@3"}}, false},
+		{"legacy request object", `,"accepted_differences":[{"difference":"One.","request":"please"}]`, nil, true},
+		{"missing decision", `,"accepted_differences":[{"difference":"One."}]`, nil, true},
+		{"blank decision", `,"accepted_differences":[{"difference":"One.","decision":"   "}]`, nil, true},
+		{"blank difference", `,"accepted_differences":[{"difference":"  ","decision":"dec-1"}]`, nil, true},
+		{"extra key", `,"accepted_differences":[{"difference":"One.","decision":"dec-1","why":"x"}]`, nil, true},
+		{"plain string", `,"accepted_differences":"One."`, nil, true},
+		{"strings", `,"accepted_differences":["One."]`, nil, true},
+		{"one element of another form", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},"Two."]`, nil, true},
+		{"null element", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},null]`, nil, true},
+		{"non-string difference", `,"accepted_differences":[{"difference":1,"decision":"dec-1"}]`, nil, true},
+		{"non-string decision", `,"accepted_differences":[{"difference":"One.","decision":1}]`, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := designReferenceDeclarations("```kogen-design-reference\n" +
 				`[{"file":"a.png","sha256":"abc","governs":"x","capture":"a.png"` + tc.field + `}]` + "\n```\n")
-			if len(got) != 1 || !slices.Equal(got[0].Accepted, tc.want) {
-				t.Errorf("got %+v, want one declaration accepting %q", got, tc.want)
+			if len(got) != 1 || !slices.Equal(got[0].Accepted, tc.want) || got[0].AcceptedMalformed != tc.wantMalformed {
+				t.Errorf("got %+v, want one declaration accepting %+v malformed=%v", got, tc.want, tc.wantMalformed)
 			}
 		})
 	}
@@ -106,6 +115,7 @@ func setupDesignRefCandidate(t *testing.T, intentText string, acc *verify.Accept
 		}
 	}
 	runGit("init", "-q")
+	write(".gitignore", ".kogen/local/\n")
 	write(".kogen/intents/design/acceptance.feature", "Feature: Screen\n  Scenario: Render\n    Then it renders\n")
 	write("app.txt", "start\n")
 	runGit("add", "-A")
@@ -158,6 +168,9 @@ func TestDesignReferenceMaterialGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"compare them part by part",
+		"accepted_differences",
+		"omissions section of .kogen/local/knowledge/review.md",
+		"authorizes that visual difference on that picture",
 		"An approve verdict that lists any other difference is refused.\n",
 		"view_image",
 		"governs",
@@ -213,6 +226,7 @@ func TestDesignReferenceValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		intent      string
+		knowledge   string
 		acc         *verify.Acceptance
 		args        func(tree string) map[string]any
 		input       []any
@@ -242,7 +256,8 @@ func TestDesignReferenceValidation(t *testing.T) {
 			name: "same no with difference accepted and retained",
 			intent: "# Screen\n\n```kogen-design-reference\n" +
 				`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
-				`"accepted_differences":[{"difference":"Header padding is narrower."}]}]` + "\n```\n",
+				`"accepted_differences":[{"difference":"Header padding is narrower.","decision":"dec-header"}]}]` + "\n```\n",
+			knowledge: "## Intentional omissions\n\n### Narrower header padding (dec-header, accepted decision)\n",
 			acc: &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
 				{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
 			}}},
@@ -450,6 +465,15 @@ func TestDesignReferenceValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			in, tree := setupDesignRefCandidate(t, tc.intent, tc.acc)
+			if tc.knowledge != "" {
+				kp := filepath.Join(in.Candidate.Root, filepath.FromSlash(reviewKnowledgePath))
+				if err := os.MkdirAll(filepath.Dir(kp), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(kp, []byte(tc.knowledge), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			v, problems, err := Validate(in, noopEnv{}, tc.args(tree), tc.input)
 			if err != nil {
 				t.Fatal(err)
@@ -534,4 +558,193 @@ func TestDesignReferenceNativeImageGate(t *testing.T) {
 	if err := designReferenceImageGateNative("No references.", in.Intent.Role); err != nil {
 		t.Errorf("got error %v without design-reference block, want nil", err)
 	}
+}
+
+func TestAcceptedReviewDecisionsOmissionsOnly(t *testing.T) {
+	t.Parallel()
+	const doc = `# Review knowledge
+
+## Intentional omissions
+
+### Narrower header padding (dec-accepted, accepted decision)
+Authorizes narrower header padding on a.png.
+
+### Compact footer spacing (dec-confirmed, confirmed decision)
+Authorizes compact footer spacing on a.png.
+
+### Revised header padding (dec-rev@2, accepted decision)
+
+### Revision clause (dec-rev-clause, rev 3, confirmed decision)
+
+### Revision full word (dec-revision-word, revision 4, accepted decision)
+
+### (dec-blank-title, accepted decision)
+
+### Proposed omission (dec-proposed, proposed decision)
+
+` + "```markdown\n### Fenced backticks (dec-fenced-bt, accepted decision)\n```\n" + `
+~~~markdown
+### Fenced tildes (dec-fenced-tilde, accepted decision)
+~~~
+
+## Retired omissions
+
+### Old omission (dec-retired, accepted decision)
+
+## Superseded omissions
+
+### Superseded omission (dec-superseded, accepted decision)
+
+## Rejected omissions
+
+### Rejected omission (dec-rejected, accepted decision)
+
+## Decisions
+
+### General repo decision (dec-general, accepted decision)
+
+## Brand
+
+### Brand note (dec-brand, accepted decision)
+
+## Principles
+
+### Principle note (dec-principle, accepted decision)
+
+## Omissions
+
+### Before H1 (dec-before-h1, accepted decision)
+
+# Next top-level section
+
+### After H1 (dec-after-h1, accepted decision)
+`
+	root := t.TempDir()
+	// Missing file yields no IDs and no error.
+	missing, err := readAcceptedReviewDecisions(root)
+	if err != nil {
+		t.Fatalf("missing file err = %v, want nil", err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing file ids = %v, want empty", missing)
+	}
+
+	kp := filepath.Join(root, filepath.FromSlash(reviewKnowledgePath))
+	if err := os.MkdirAll(filepath.Dir(kp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kp, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readAcceptedReviewDecisions(root)
+	if err != nil {
+		t.Fatalf("readAcceptedReviewDecisions err = %v, want nil", err)
+	}
+	for _, id := range []string{"dec-accepted", "dec-confirmed", "dec-rev@2", "dec-rev-clause", "dec-revision-word", "dec-before-h1"} {
+		if !got[id] {
+			t.Errorf("got missing valid decision ID %q (ids=%v)", id, got)
+		}
+	}
+	for _, id := range []string{"dec-blank-title", "dec-proposed", "dec-fenced-bt", "dec-fenced-tilde", "dec-retired", "dec-superseded", "dec-rejected", "dec-general", "dec-brand", "dec-principle", "dec-after-h1", "Narrower"} {
+		if got[id] {
+			t.Errorf("got unexpected decision ID %q (ids=%v)", id, got)
+		}
+	}
+}
+
+func TestDesignReferenceLegacyRefusalAndLazyRead(t *testing.T) {
+	t.Parallel()
+	const (
+		refFile = "design/a.png"
+		refSHA  = "1111111111111111111111111111111111111111111111111111111111111111"
+		capPath = ".kogen/local/runs/run-1/captures/a.png"
+		capSHA  = "2222222222222222222222222222222222222222222222222222222222222222"
+		diff    = "Header padding is narrower."
+	)
+	acc := &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
+		{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
+	}}}
+	intentWith := func(acceptedJSON string) string {
+		return "# Screen\n\n```kogen-design-reference\n" +
+			`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png","accepted_differences":` + acceptedJSON + `}]` + "\n```\n"
+	}
+	diffArgs := func(tree string) map[string]any {
+		return map[string]any{
+			"verdict":  "approve",
+			"findings": []any{},
+			"design_references": []any{map[string]any{
+				"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+				"same": "no", "differences": []any{diff},
+			}},
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		accepted string
+		wants    []string
+	}{
+		{
+			name:     "legacy request object",
+			accepted: `[{"difference":"` + diff + `","request":"please"}]`,
+			wants:    []string{unacceptedDifferencePrefix, refFile, diff, "repair", "blocking finding", "decision ID", "record an accepted Studio decision", "omissions section of " + reviewKnowledgePath},
+		},
+		{
+			name:     "missing decision",
+			accepted: `[{"difference":"` + diff + `"}]`,
+			wants:    []string{unacceptedDifferencePrefix, refFile, diff, "repair", "blocking finding", "decision ID", "record an accepted Studio decision", "omissions section of " + reviewKnowledgePath},
+		},
+		{
+			name:     "blank decision",
+			accepted: `[{"difference":"` + diff + `","decision":"  "}]`,
+			wants:    []string{unacceptedDifferencePrefix, refFile, diff, "repair", "blocking finding", "decision ID", "record an accepted Studio decision", "omissions section of " + reviewKnowledgePath},
+		},
+		{
+			name:     "unverified decision ID",
+			accepted: `[{"difference":"` + diff + `","decision":"dec-missing"}]`,
+			wants:    []string{unacceptedDifferencePrefix, refFile, diff, "dec-missing", "omissions section of " + reviewKnowledgePath, "record an accepted Studio decision", "decision ID"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in, tree := setupDesignRefCandidate(t, intentWith(tc.accepted), acc)
+			v, problems, err := Validate(in, noopEnv{}, diffArgs(tree), viewImageInput(refFile, capPath))
+			if err != nil {
+				t.Fatalf("got unexpected error %v", err)
+			}
+			if v != nil {
+				t.Fatalf("got accepted verdict %+v, want refusal", v)
+			}
+			joined := strings.Join(problems, "\n")
+			for _, want := range tc.wants {
+				if !strings.Contains(joined, want) {
+					t.Errorf("got problems %q, want %q", joined, want)
+				}
+			}
+		})
+	}
+
+	t.Run("no differences skips reading review knowledge", func(t *testing.T) {
+		t.Parallel()
+		in, tree := setupDesignRefCandidate(t, intentWith(`[{"difference":"`+diff+`","decision":"dec-ok"}]`), acc)
+		// Make review knowledge path an unreadable directory; Validate must not read it.
+		if err := os.MkdirAll(filepath.Join(in.Candidate.Root, filepath.FromSlash(reviewKnowledgePath)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{
+			"verdict":  "approve",
+			"findings": []any{},
+			"design_references": []any{map[string]any{
+				"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+				"same": "yes", "differences": []any{},
+			}},
+		}
+		v, problems, err := Validate(in, noopEnv{}, args, viewImageInput(refFile, capPath))
+		if err != nil {
+			t.Fatalf("got error %v, want nil (must not read review knowledge without differences)", err)
+		}
+		if v == nil || len(problems) > 0 {
+			t.Fatalf("got refused (%v), want approved", problems)
+		}
+	})
 }

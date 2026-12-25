@@ -60,6 +60,8 @@ func newScreenEntry(t *testing.T, fields string) screen {
 	s.old, s.new = capture(1, greenTree), capture(2, otherTree)
 	in.Intent.Text += "\n```kogen-design-reference\n" +
 		`[{"file":"` + s.refFile + `","sha256":"` + s.refSHA + `","governs":"Primary screen","capture":"a.png"` + fields + `}]` + "\n```\n"
+	writeFile(t, filepath.Join(in.Candidate.Root, ".kogen", "local", "knowledge", "review.md"),
+		"## Intentional omissions\n\n### Search button shown (dec-search, accepted decision)\n")
 	in.Evidence.Pass.Acceptance = keeping(s.old)
 	s.in = in
 	return s
@@ -181,7 +183,7 @@ func (s screen) differing(t *testing.T, c verify.KeptCapture, differences ...str
 const (
 	searchShown = "A Search button is shown; the picture has none."
 	tileMissing = "The icon tile is missing."
-	searchEntry = `,"accepted_differences":[{"difference":"` + searchShown + `"}]`
+	searchEntry = `,"accepted_differences":[{"difference":"` + searchShown + `","decision":"dec-search"}]`
 )
 
 // acceptedLines are the progress lines of accepted differences.
