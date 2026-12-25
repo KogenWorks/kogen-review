@@ -99,6 +99,7 @@
                 "enum": [
                   "test",
                   "acceptance",
+                  "check",
                   "probe",
                   "none"
                 ],

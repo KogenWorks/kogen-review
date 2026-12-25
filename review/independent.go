@@ -574,7 +574,7 @@ func (r *run) listedBlock() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\nRequirements already listed in this review (your next approval must list each of them, with this text and with evidence observed on the current tree):")
+	b.WriteString("\n\nRequirements already listed in this review (your next approval must list each of them, with this text and with evidence on the current tree; cite a passed configured check by name with evidence \"check\" rather than re-running the full suite):")
 	for _, l := range r.sess.Listed {
 		b.WriteString("\n- " + strings.Join(strings.Fields(l), " "))
 	}
@@ -729,6 +729,9 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	}
 	if final.Green {
 		feedback += "The new tree passed checks but has not been reviewed. Inspect these changes and submit_review for the current contents; do not restart the whole critique."
+		if len(final.Checks) > 0 {
+			feedback += "\n\n# Check results of the final pass\n\n" + final.Results()
+		}
 	} else {
 		env.Progress(fmt.Sprintf("kogen: review %d: final verification failed; continuing targeted repairs", n))
 		feedback += "Final verification of your repairs failed. Fix these failures and regressions from your edits; do not restart a whole-change critique. If observed evidence demonstrates a protected fixture defect, use submit_review changes with the concrete protection boundary in cannot_repair and in a blocking finding at that protected path instead of a production workaround, including a test-facing hidden comment.\n" +
@@ -1806,7 +1809,7 @@ func (r *run) requirements(args map[string]any, verdict string, findings []map[s
 	if !present || raw == nil {
 		return nil, append(missing(verdict, r.sess.Listed, nil), lockedCopyProblems(verdict, r.in.Intent.Text, nil)...), nil
 	}
-	const shapeText = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
+	const shapeText = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, check, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
 	shape := []string{shapeText}
 	list, ok := raw.([]any)
 	if !ok {
@@ -1820,7 +1823,7 @@ func (r *run) requirements(args map[string]any, verdict string, findings []map[s
 		evidence, _ := m["evidence"].(string)
 		ref, refOK := m["ref"].(string)
 		met, metOK := m["met"].(bool)
-		known := evidence == "test" || evidence == "acceptance" || evidence == "probe" || evidence == "none"
+		known := evidence == "test" || evidence == "acceptance" || evidence == "check" || evidence == "probe" || evidence == "none"
 		// The first bad row is named by its 1-based position with its first wrong field; no
 		// submitted value is repeated.
 		why := ""
@@ -1830,7 +1833,7 @@ func (r *run) requirements(args map[string]any, verdict string, findings []map[s
 		case !textOK || strings.TrimSpace(text) == "":
 			why = "requirement must be a non-empty string"
 		case !known:
-			why = "evidence must be test, acceptance, probe or none"
+			why = "evidence must be test, acceptance, check, probe or none"
 		case !refOK:
 			why = "ref must be a string, and a ref is required unless evidence is none"
 		case strings.TrimSpace(ref) == "" && evidence != "none":
@@ -1895,6 +1898,14 @@ func (r *run) requirements(args map[string]any, verdict string, findings []map[s
 			}
 		case verdict == "approve" && q.Evidence == "acceptance":
 			problem, err := e.acceptance(quoted, q.Ref)
+			if err != nil {
+				return nil, nil, err
+			}
+			if problem != "" {
+				problems = append(problems, problem)
+			}
+		case verdict == "approve" && q.Evidence == "check":
+			problem, err := e.check(quoted, q.Ref)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -2164,6 +2175,35 @@ func (e *evidenceCheck) acceptance(quoted, ref string) (string, error) {
 		default:
 			return quoted + " cites acceptance scenario \"" + sc.Name + "\", whose result on the current tree is " + sc.Status + ", not passed: " + requirementSuffix, nil
 		}
+	}
+	return "", nil
+}
+
+func (e *evidenceCheck) check(quoted, ref string) (string, error) {
+	pass := e.r.pass
+	cites := quoted + " cites check \"" + ref + "\""
+	if len(pass.Checks) == 0 {
+		return cites + ", which did not run on the current tree (not_run): naming a check is not evidence; " + requirementSuffix, nil
+	}
+	current, err := e.current()
+	if err != nil {
+		return "", err
+	}
+	older := pass.Tree != current
+	if older && !e.r.external {
+		return cites + ", whose result is of tree " + pass.Tree + ", not of the current tree " + current + ": an earlier result is history and does not establish the requirement on the current tree; " + requirementSuffix, nil
+	}
+	name := strings.TrimSpace(ref)
+	at := slices.IndexFunc(pass.Checks, func(c verify.CommandResult) bool { return c.Name == name })
+	if at < 0 {
+		names := make([]string, len(pass.Checks))
+		for i, c := range pass.Checks {
+			names[i] = c.Name
+		}
+		return cites + ", which names no configured check of the pass (" + strings.Join(names, ", ") + "): cite a passed check by its exact name, or " + requirementSuffix, nil
+	}
+	if status := pass.Checks[at].Status; !older && (status != 0 || slices.Contains(pass.Failing, name)) {
+		return quoted + " cites check \"" + name + "\", which failed on the current tree (exit status " + strconv.Itoa(status) + "): the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement", nil
 	}
 	return "", nil
 }

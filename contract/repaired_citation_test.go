@@ -134,3 +134,81 @@ func TestExternalRepairCitingNoScenarioIsRefusedBeforeVerification(t *testing.T)
 	assertContains(t, "second message", inputs[1].Feedback, "names no scenario of the acceptance result")
 	assertContains(t, "third message", inputs[2].Feedback, "which is ambiguous")
 }
+
+func citingCheck(ref string) string {
+	return `{"verdict":"approve","findings":[],"requirements":[{"requirement":"Unit tests stay green.","evidence":"check","ref":"` + ref + `","met":true}]}`
+}
+
+func checkPass(n int, tree string, status int) verify.Pass {
+	var failing []string
+	if status != 0 {
+		failing = []string{"go-test"}
+	}
+	return verify.Pass{
+		N: n, Clean: true, Green: status == 0, Tree: tree, Failing: failing,
+		Checks: []verify.CommandResult{
+			{Name: "format", Command: "gofmt", Status: 0},
+			{Name: "go-test", Command: "go test ./...", Status: status},
+		},
+	}
+}
+
+func repairExternalChecks(t *testing.T, in review.Input, h *fakeEnv, rounds ...repairRound) (review.Result, []executor.Input, error) {
+	t.Helper()
+	in.Evidence.Pass = checkPass(1, greenTree, 0)
+	x := &fakeExecutor{t: t}
+	for _, r := range rounds {
+		x.results = append(x.results, structured(r.verdict))
+	}
+	next := 0
+	in.Tools.Round = func(ctx context.Context, sess executor.Session, input executor.Input) (executor.RoundResult, error) {
+		if next < len(rounds) && rounds[next].edit != "" {
+			writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), rounds[next].edit)
+		}
+		next++
+		return sess.Round(ctx, input)
+	}
+	res, err := review.NewExternal(x, externalDescriptor(), 8).Review(context.Background(), in, h)
+	return res, x.inputs, err
+}
+
+func TestExternalRepairCitingPassedCheckIsVerifiedFirst(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	h.verifies = []verify.Pass{checkPass(2, otherTree, 0)}
+	res, inputs, err := repairExternalChecks(t, in, h, repairRound{otherText, citingCheck("go-test")}, repairRound{"", citingCheck("go-test")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "rounds", len(inputs), 2)
+	eq(t, "verifications left", len(h.verifies), 0)
+	eq(t, "verdict", res.Record.Verdict, "approve")
+	eq(t, "approved tree", res.Record.Tree, otherTree)
+	assertContains(t, "second message", inputs[1].Feedback, "check go-test: passed")
+	assertContains(t, "second message", inputs[1].Feedback, `evidence "check"`)
+	assertNoRefusal(t, h, inputs)
+}
+
+func TestExternalRedCheckVerificationContradictsCheckCitation(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	h.verifies = []verify.Pass{checkPass(2, otherTree, 1)}
+	blocked := `{"verdict":"changes","cannot_repair":"cannot fix","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"Unit tests stay green. is not met; cannot fix"}],"requirements":[{"requirement":"Unit tests stay green.","evidence":"none","ref":"","met":false}]}`
+	_, inputs, err := repairExternalChecks(t, in, h,
+		repairRound{otherText, citingCheck("go-test")}, repairRound{"", citingCheck("go-test")}, repairRound{"", blocked})
+	wantError(t, "blocked", err, "candidate", "review_blocked")
+	eq(t, "rounds", len(inputs), 3)
+	eq(t, "verifications left", len(h.verifies), 0)
+	assertContains(t, "third message", inputs[2].Feedback, `cites check "go-test", which failed on the current tree (exit status 1)`)
+}
+
+func TestExternalRepairCitingUnknownCheckIsRefusedBeforeVerification(t *testing.T) {
+	t.Parallel()
+	in, h := newReview(t)
+	blocked := `{"verdict":"changes","cannot_repair":"cannot fix","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"Unit tests stay green. is not met; cannot fix"}],"requirements":[{"requirement":"Unit tests stay green.","evidence":"none","ref":"","met":false}]}`
+	_, inputs, err := repairExternalChecks(t, in, h,
+		repairRound{otherText, citingCheck("no-such-check")}, repairRound{"", blocked})
+	wantError(t, "blocked", err, "candidate", "review_blocked")
+	eq(t, "rounds", len(inputs), 2)
+	assertContains(t, "second message", inputs[1].Feedback, "names no configured check of the pass (format, go-test)")
+}

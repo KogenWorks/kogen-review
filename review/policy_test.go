@@ -184,7 +184,7 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {
 	if strings.Contains(text, reviewerOldSentence) || strings.Count(text, reviewerBatchParagraph) != 1 {
 		t.Fatal("reviewer must replace exactly the old batching sentence")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "26c7e3ccc0a81ad35190aa4b5b599b925129c358cf67e163c74914fb6756f131" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(text))); got != "83e0dd142afbbe2915e43a9854c9f82c1be8ab149ae8a27dd48bd5fb869d1489" {
 		t.Fatalf("reviewer hash = %s", got)
 	}
 	data, err := os.ReadFile("testdata/defs_golden.json")
@@ -206,7 +206,7 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {
 
 // TestRequirementsRuleNamesWhatAnAcceptanceRefContains pins the ref clause of the rule.
 func TestRequirementsRuleNamesWhatAnAcceptanceRefContains(t *testing.T) {
-	const want = "ref (for test, the test; for acceptance, the scenario's name exactly as written after Scenario: in acceptance.feature, or the text of a step that occurs in that one scenario only, never a driver test or test method name; for probe, the exact shell command; empty for none)"
+	const want = "ref (for test, the test; for acceptance, the scenario's name exactly as written after Scenario: in acceptance.feature, or the text of a step that occurs in that one scenario only, never a driver test or test method name; for check, the configured check's name as shown in Check results of the final pass; for probe, the exact shell command; empty for none)"
 	const old = "ref (the test or acceptance step, or the exact shell command of the probe; empty for none)"
 	if !strings.Contains(RequirementsRule, want) || strings.Contains(RequirementsRule, old) {
 		t.Fatal("RequirementsRule does not carry the new ref clause only")
@@ -230,7 +230,7 @@ func TestNativeReviewExplainsBothProbeCitations(t *testing.T) {
 // TestExternalReviewTaskCarriesTheRequirementsRule pins the external review task text in both its
 // whole-source and parts forms.
 func TestExternalReviewTaskCarriesTheRequirementsRule(t *testing.T) {
-	const final = "Finish with the structured verdict: verdict approve or changes, findings {path, line, severity blocking|note, message} and requirements {requirement, evidence test|acceptance|probe|none, ref, met}. A changes verdict needs a blocking finding; an approve verdict has none."
+	const final = "Finish with the structured verdict: verdict approve or changes, findings {path, line, severity blocking|note, message} and requirements {requirement, evidence test|acceptance|check|probe|none, ref, met}. A changes verdict needs a blocking finding; an approve verdict has none."
 	for name, task := range map[string]string{"reviewTask": reviewTask, "reviewPartsTask": reviewPartsTask} {
 		if strings.Count(task, RequirementsRule) != 1 || !strings.Contains(task, LimitRaises+"\n"+RequirementsRule+"\n"+SharedTestSupportRule+"\n"+ProbeInputsRule+"\n"+unsupportedClaimsRule+"\n"+final) {
 			t.Errorf("%s does not carry the requirements rule after the limit rule and the new final sentence", name)

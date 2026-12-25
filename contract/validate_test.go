@@ -162,7 +162,7 @@ func TestValidateRefusesAVerdictWithUnreadParts(t *testing.T) {
 // a blocking finding, and the accepted verdict carries the entries.
 func TestValidateChecksTheRequirementsOfAVerdict(t *testing.T) {
 	t.Parallel()
-	const shape = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
+	const shape = "requirements must be a JSON array of objects with requirement (a non-empty string), evidence (test, acceptance, check, probe or none), ref (a string, non-empty unless evidence is none) and met (a boolean)"
 	row := func(n int, why string) string { return fmt.Sprintf("requirements row %d: %s; %s", n, why, shape) }
 	const noEvidence = `requirement "R1" has no evidence: probe it with shell against the candidate before the verdict`
 	const notMet = `requirement "R1" is not met: repair it, or submit changes with a blocking finding that quotes it`
@@ -198,15 +198,16 @@ func TestValidateChecksTheRequirementsOfAVerdict(t *testing.T) {
 		{approve(`[{"requirement":"","evidence":"test","ref":"t","met":true}]`), nil, row(1, "requirement must be a non-empty string"), 0},
 		{approve(`[{"requirement":" \t\n","evidence":"test","ref":"t","met":true}]`), nil, row(1, "requirement must be a non-empty string"), 0},
 		{approve(`[{"requirement":"  Totals are rounded  ","evidence":"test","ref":"t","met":true}]`), nil, "", 1},
-		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"maybe","ref":"t","met":true}]`), nil, row(1, "evidence must be test, acceptance, probe or none"), 0},
+		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"maybe","ref":"t","met":true}]`), nil, row(1, "evidence must be test, acceptance, check, probe or none"), 0},
 		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"test","ref":"","met":true}]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("test", "   ", "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("acceptance", `\t`, "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("probe", `\n`, "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
+		{approve(`[` + entry("check", "   ", "true") + `]`), nil, row(1, "a ref is required unless evidence is none"), 0},
 		{approve(`[` + entry("test", "  t  ", "true") + `]`), nil, "", 1},
 		{approve(`[{"requirement":"R1","evidence":"test","ref":42,"met":true}]`), nil, row(1, "ref must be a string, and a ref is required unless evidence is none"), 0},
 		{approve(`[{"requirement":"PRIVATE_REVIEW_MARKER","evidence":"test","ref":"t","met":"true"}]`), nil, row(1, "met must be a boolean"), 0},
-		{approve(`[` + entry("test", "t", "true") + `,{"requirement":"PRIVATE_REVIEW_MARKER"}]`), nil, row(2, "evidence must be test, acceptance, probe or none"), 0},
+		{approve(`[` + entry("test", "t", "true") + `,{"requirement":"PRIVATE_REVIEW_MARKER"}]`), nil, row(2, "evidence must be test, acceptance, check, probe or none"), 0},
 		{approve(`[` + entry("none", "", "false") + `]`), nil, notMet, 0},
 		{approve(`[` + entry("test", "t", "false") + `]`), nil, notMet, 0},
 		{approve(`[` + entry("probe", "sh probe.sh", "true") + `]`), nil, noProbe, 0},
@@ -654,6 +655,60 @@ func TestValidateRefusalNamesTheOneChangedFileItMatches(t *testing.T) {
 			if len(x.inputs) < 2 || !strings.Contains(x.inputs[1].Feedback, tc.want+". A valid example: ") {
 				t.Errorf("validate-hint external %s: feedback does not carry the same problem %q", tc.name, tc.want)
 			}
+		})
+	}
+}
+
+func TestValidateJudgesCheckEvidenceOnTheCurrentTree(t *testing.T) {
+	t.Parallel()
+	const suffix = "cite a probe you ran with shell on the current tree that exercises the requirement, or, when nothing can verify it here, submit changes with a blocking finding that quotes the requirement and says its verification could not run"
+	approve := func(ref string) string {
+		return `{"verdict":"approve","findings":[],"requirements":[{"requirement":"Unit tests stay green.","evidence":"check","ref":"` + ref + `","met":true}]}`
+	}
+	checkRes := func(name string, status int) verify.CommandResult {
+		return verify.CommandResult{Name: name, Command: "run " + name, Status: status}
+	}
+	for _, tc := range []struct {
+		name     string
+		checks   []verify.CommandResult
+		failing  []string
+		tree     string
+		ref      string
+		problems []string
+	}{
+		{"not run", nil, nil, "", "go-test", []string{`requirement "Unit tests stay green." cites check "go-test", which did not run on the current tree (not_run): naming a check is not evidence; ` + suffix}},
+		{"another tree", []verify.CommandResult{checkRes("go-test", 0)}, nil, "other", "go-test", []string{`requirement "Unit tests stay green." cites check "go-test", whose result is of tree $PASS, not of the current tree $CURRENT: an earlier result is history and does not establish the requirement on the current tree; ` + suffix}},
+		{"unknown check", []verify.CommandResult{checkRes("format", 0), checkRes("go-test", 0)}, nil, "", "unit-tests", []string{`requirement "Unit tests stay green." cites check "unit-tests", which names no configured check of the pass (format, go-test): cite a passed check by its exact name, or ` + suffix}},
+		{"failed status", []verify.CommandResult{checkRes("go-test", 1)}, []string{"go-test"}, "", "go-test", []string{`requirement "Unit tests stay green." cites check "go-test", which failed on the current tree (exit status 1): the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},
+		{"named in failing", []verify.CommandResult{checkRes("go-test", 0)}, []string{"go-test"}, "", "go-test", []string{`requirement "Unit tests stay green." cites check "go-test", which failed on the current tree (exit status 0): the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},
+		{"passed check", []verify.CommandResult{checkRes("format", 0), checkRes("go-test", 0)}, nil, "", "go-test", nil},
+		{"passed check with surrounding whitespace", []verify.CommandResult{checkRes("go-test", 0)}, nil, "", "  go-test  ", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in, h := newReview(t)
+			in.Evidence.Pass.Checks = tc.checks
+			in.Evidence.Pass.Failing = tc.failing
+			passTree := in.Evidence.Pass.Tree
+			if tc.tree == "other" {
+				writeFile(t, filepath.Join(in.Candidate.Root, "app.txt"), otherText)
+			}
+			curTree, err := in.Candidate.Repo.Tree(in.Candidate.Start, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verdict, problems, err := review.Validate(in, h, decodeArgs(t, approve(tc.ref)), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, prob := range tc.problems {
+				prob = strings.ReplaceAll(prob, "$PASS", passTree)
+				prob = strings.ReplaceAll(prob, "$CURRENT", curTree)
+				want = append(want, prob)
+			}
+			eq(t, "accepted", verdict != nil, len(want) == 0)
+			deepEq(t, "problems", problems, want)
 		})
 	}
 }
