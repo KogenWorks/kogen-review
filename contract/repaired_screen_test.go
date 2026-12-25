@@ -39,6 +39,7 @@ func newScreen(t *testing.T) screen {
 func newScreenEntry(t *testing.T, fields string) screen {
 	t.Helper()
 	in, h := newReview(t)
+	writeFile(t, filepath.Join(in.Candidate.Root, ".kogen/local/knowledge/review.md"), "## Accepted omissions\n\n### Keep Search button (accepted decision dec-search-btn)\n")
 	picture := func(name string, width int) string {
 		img := image.NewRGBA(image.Rect(0, 0, width, 1))
 		for i := range img.Pix {
@@ -181,7 +182,7 @@ func (s screen) differing(t *testing.T, c verify.KeptCapture, differences ...str
 const (
 	searchShown = "A Search button is shown; the picture has none."
 	tileMissing = "The icon tile is missing."
-	searchEntry = `,"accepted_differences":[{"difference":"` + searchShown + `"}]`
+	searchEntry = `,"accepted_differences":[{"difference":"` + searchShown + `","decision":"dec-search-btn"}]`
 )
 
 // acceptedLines are the progress lines of accepted differences.

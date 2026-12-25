@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -31,14 +32,20 @@ type DesignReference struct {
 	Differences     []string `json:"differences"`
 }
 
-// designReference is one explicit design-reference declaration of the approved Intent.
+var acceptedDecisionHeadingRe = regexp.MustCompile(`^### (.+?)\s+\((?:accepted|confirmed) decision ([A-Za-z0-9][A-Za-z0-9._-]*)(?:, revision [0-9]+)?\)$`)
+
+type acceptedDifference struct {
+	Difference string
+	Decision   string
+}
+
 type designReference struct {
-	File    string `json:"file"`
-	SHA256  string `json:"sha256"`
-	Governs string `json:"governs"`
-	Capture string `json:"capture"`
-	// Accepted are the differences from the reference that the entry's accepted_differences names.
-	Accepted []string `json:"-"`
+	File              string               `json:"file"`
+	SHA256            string               `json:"sha256"`
+	Governs           string               `json:"governs"`
+	Capture           string               `json:"capture"`
+	Accepted          []acceptedDifference `json:"-"`
+	AcceptedMalformed bool                 `json:"-"`
 }
 
 const designReferenceFence = "```kogen-design-reference"
@@ -99,8 +106,9 @@ func designReferenceDeclarations(text string) []designReference {
 						valid = false
 						break
 					}
+					accepted, malformed := acceptedDifferences(row["accepted_differences"])
 					block = append(block, designReference{File: file, SHA256: sha, Governs: governs, Capture: capture,
-						Accepted: acceptedDifferences(row["accepted_differences"])})
+						Accepted: accepted, AcceptedMalformed: malformed})
 				}
 				if valid {
 					out = append(out, block...)
@@ -112,19 +120,75 @@ func designReferenceDeclarations(text string) []designReference {
 	return out
 }
 
-// acceptedDifferences are the difference strings of an entry's accepted_differences, an array of
-// objects with a string difference. A value of any other form, or an array that holds an element
-// of another form, accepts nothing.
-func acceptedDifferences(value any) []string {
-	list, _ := value.([]any)
-	var out []string
+func acceptedDifferences(value any) ([]acceptedDifference, bool) {
+	if value == nil {
+		return nil, false
+	}
+	list, ok := value.([]any)
+	if !ok {
+		return nil, true
+	}
+	var out []acceptedDifference
 	for _, item := range list {
 		m, _ := item.(map[string]any)
-		difference, ok := m["difference"].(string)
-		if !ok {
-			return nil
+		difference, ok1 := m["difference"].(string)
+		decision, ok2 := m["decision"].(string)
+		if len(m) != 2 || !ok1 || !ok2 || strings.TrimSpace(difference) == "" || strings.TrimSpace(decision) == "" {
+			return nil, true
 		}
-		out = append(out, difference)
+		out = append(out, acceptedDifference{
+			Difference: difference,
+			Decision:   strings.TrimSpace(decision),
+		})
+	}
+	return out, false
+}
+
+func acceptedReviewDecisions(root string) (map[string]bool, error) {
+	data, err := os.ReadFile(filepath.Join(root, reviewKnowledgePath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return parseAcceptedKnowledgeDecisions(string(data)), nil
+}
+
+func parseAcceptedKnowledgeDecisions(text string) map[string]bool {
+	out := map[string]bool{}
+	inSection := false
+	fence := ""
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			run := len(trimmed) - len(strings.TrimLeft(trimmed, trimmed[:1]))
+			fence = trimmed[:run]
+			continue
+		}
+		if strings.HasPrefix(trimmed, "## ") {
+			heading := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")))
+			inSection = strings.Contains(heading, "omission") && !strings.Contains(heading, "retired") && !strings.Contains(heading, "superseded") && !strings.Contains(heading, "rejected")
+			continue
+		}
+		if strings.HasPrefix(trimmed, "# ") {
+			inSection = false
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if m := acceptedDecisionHeadingRe.FindStringSubmatch(trimmed); m != nil {
+			if strings.TrimSpace(m[1]) != "" {
+				out[m[2]] = true
+			}
+		}
 	}
 	return out
 }
@@ -172,7 +236,7 @@ func designReferenceMaterialGuidance(intentText string, acc *verify.Acceptance) 
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image and compare them part by part: every element, its place, size, spacing, colour, text weight and icon. Within governs, everything the reference shows is required, and an element the reference does not show is a difference. Submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences) and list every difference you see within governs. Do not list sample data (names, counts, dates), the device's own status bar, or content that neither picture shows. When the entry's accepted_differences names a difference, write it with the exact words of its difference field. Every other difference is a defect, also when another sentence of the Intent or the existing code explains it: repair it, or submit changes with a blocking finding that names it. An approve verdict that lists any other difference is refused.\n")
+	b.WriteString("For each kogen-design-reference entry, open both the reference file and the kept acceptance capture of the same name with view_image and compare them part by part: every element, its place, size, spacing, colour, text weight and icon. Within governs, everything the reference shows is required, and an element the reference does not show is a difference. Submit a comparison row in submit_review's design_references (file, reference_sha256, capture_sha256, capture_tree, same, differences) and list every difference you see within governs. Do not list sample data (names, counts, dates), the device's own status bar, or content that neither picture shows. When the entry's accepted_differences names a difference with a verified accepted decision ID from the omissions section of " + reviewKnowledgePath + " whose recorded text authorizes that visual difference on that picture, write it with the exact words of its difference field. Every other difference is a defect, also when another sentence of the Intent, an unverified accepted_differences entry, or the existing code explains it: repair it, or submit changes with a blocking finding that names it. An approve verdict that lists any other difference is refused.\n")
 	if acc != nil && acc.Captures != nil && len(acc.Captures.Kept) > 0 {
 		b.WriteString("Kept acceptance captures:\n")
 		for _, cap := range acc.Captures.Kept {
@@ -436,6 +500,13 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 		}
 	}
 
+	var verifiedDecisions map[string]bool
+	if len(listed) > 0 {
+		verifiedDecisions, err = acceptedReviewDecisions(r.in.Candidate.Root)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	for _, d := range decls {
 		key := cleanRefKey(d.File)
 		row, ok := byFile[key]
@@ -444,15 +515,25 @@ func (r *run) designReferences(args map[string]any, verdict string, input []any)
 			continue
 		}
 		for _, difference := range listed[key] {
-			if slices.ContainsFunc(d.Accepted, func(a string) bool { return oneSpace(a) == difference }) {
+			idx := slices.IndexFunc(d.Accepted, func(a acceptedDifference) bool { return oneSpace(a.Difference) == difference })
+			if idx >= 0 && verifiedDecisions[d.Accepted[idx].Decision] {
 				line := fmt.Sprintf("accepted difference from %s: %s", d.File, difference)
 				if !slices.Contains(accepted, line) {
 					accepted = append(accepted, line)
 				}
 				continue
 			}
-			problem := fmt.Sprintf("%sdesign reference %q: \"%s\"; repair it, or submit changes with a blocking finding that names it",
-				unacceptedDifferencePrefix, d.File, difference)
+			var problem string
+			if idx >= 0 {
+				problem = fmt.Sprintf("%sdesign reference %q: \"%s\" cites decision %q, which is not an accepted decision ID in the omissions section of %s; record an accepted Studio decision that authorizes it and name its decision ID in the request so that it is listed there, repair it, or submit changes with a blocking finding that names it",
+					unacceptedDifferencePrefix, d.File, difference, d.Accepted[idx].Decision, reviewKnowledgePath)
+			} else if d.AcceptedMalformed {
+				problem = fmt.Sprintf("%sdesign reference %q: \"%s\"; repair it, or submit changes with a blocking finding that names it (accepted_differences entry is missing a valid decision ID; record an accepted Studio decision that authorizes it and name its decision ID in the request so that the omissions section of %s lists it)",
+					unacceptedDifferencePrefix, d.File, difference, reviewKnowledgePath)
+			} else {
+				problem = fmt.Sprintf("%sdesign reference %q: \"%s\"; repair it, or submit changes with a blocking finding that names it",
+					unacceptedDifferencePrefix, d.File, difference)
+			}
 			if !slices.Contains(problems, problem) {
 				problems = append(problems, problem)
 			}

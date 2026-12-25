@@ -1165,7 +1165,8 @@ func TestExternalReviewDesignReferenceImageGateAndValidation(t *testing.T) {
 	t.Run("Images true validates comparison rows and records difference", func(t *testing.T) {
 		t.Parallel()
 		in, h := newReview(t)
-		in.Intent.Text += strings.Replace(block, `"}]`, `","accepted_differences":[{"difference":"Button spacing is tighter."}]}]`, 1)
+		writeFile(t, filepath.Join(in.Candidate.Root, ".kogen/local/knowledge/review.md"), "## Accepted omissions\n\n### Button spacing (accepted decision dec-spacing)\n")
+		in.Intent.Text += strings.Replace(block, `"}]`, `","accepted_differences":[{"difference":"Button spacing is tighter.","decision":"dec-spacing"}]}]`, 1)
 		in.Evidence.Pass.Acceptance = &verify.Acceptance{
 			Status: 0,
 			Captures: &verify.AcceptanceCaptures{

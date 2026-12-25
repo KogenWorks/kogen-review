@@ -55,23 +55,28 @@ func TestDesignReferenceDeclarations(t *testing.T) {
 func TestDesignReferenceAcceptedDifferences(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, field string
-		want        []string
+		name, field   string
+		want          []acceptedDifference
+		wantMalformed bool
 	}{
-		{"absent", "", nil},
-		{"objects", `,"accepted_differences":[{"difference":"One."},{"difference":"Two.","why":"x"}]`, []string{"One.", "Two."}},
-		{"plain string", `,"accepted_differences":"One."`, nil},
-		{"strings", `,"accepted_differences":["One."]`, nil},
-		{"one element of another form", `,"accepted_differences":[{"difference":"One."},"Two."]`, nil},
-		{"null element", `,"accepted_differences":[{"difference":"One."},null]`, nil},
-		{"non-string difference", `,"accepted_differences":[{"difference":1}]`, nil},
+		{"absent", "", nil, false},
+		{"objects with decision", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},{"difference":"Two.","decision":"dec-2"}]`, []acceptedDifference{{Difference: "One.", Decision: "dec-1"}, {Difference: "Two.", Decision: "dec-2"}}, false},
+		{"prose request rejected", `,"accepted_differences":[{"difference":"One.","request":"leave as today"}]`, nil, true},
+		{"missing decision rejected", `,"accepted_differences":[{"difference":"One."}]`, nil, true},
+		{"blank decision rejected", `,"accepted_differences":[{"difference":"One.","decision":" "}]`, nil, true},
+		{"extra field rejected", `,"accepted_differences":[{"difference":"One.","decision":"dec-1","why":"x"}]`, nil, true},
+		{"plain string", `,"accepted_differences":"One."`, nil, true},
+		{"strings", `,"accepted_differences":["One."]`, nil, true},
+		{"one element of another form", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},"Two."]`, nil, true},
+		{"null element", `,"accepted_differences":[{"difference":"One.","decision":"dec-1"},null]`, nil, true},
+		{"non-string difference", `,"accepted_differences":[{"difference":1,"decision":"dec-1"}]`, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := designReferenceDeclarations("```kogen-design-reference\n" +
 				`[{"file":"a.png","sha256":"abc","governs":"x","capture":"a.png"` + tc.field + `}]` + "\n```\n")
-			if len(got) != 1 || !slices.Equal(got[0].Accepted, tc.want) {
-				t.Errorf("got %+v, want one declaration accepting %q", got, tc.want)
+			if len(got) != 1 || !slices.Equal(got[0].Accepted, tc.want) || got[0].AcceptedMalformed != tc.wantMalformed {
+				t.Errorf("got %+v, want one declaration accepting %+v malformed=%v", got, tc.want, tc.wantMalformed)
 			}
 		})
 	}
@@ -106,12 +111,14 @@ func setupDesignRefCandidate(t *testing.T, intentText string, acc *verify.Accept
 		}
 	}
 	runGit("init", "-q")
+	write(".gitignore", ".kogen/local/\n")
 	write(".kogen/intents/design/acceptance.feature", "Feature: Screen\n  Scenario: Render\n    Then it renders\n")
 	write("app.txt", "start\n")
 	runGit("add", "-A")
 	runGit("commit", "-qm", "start")
 	start := runGit("rev-parse", "HEAD")
 	write("app.txt", "candidate\n")
+	write(reviewKnowledgePath, "# Knowledge for the Review phase\n\n## Accepted omissions\n\n### Narrower header padding (accepted decision dec-header-pad)\n### Proposed change (proposed decision dec-proposed)\n")
 	repo := git.New(root, nil)
 	tree, err := repo.Tree(start, nil)
 	if err != nil {
@@ -158,6 +165,7 @@ func TestDesignReferenceMaterialGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"compare them part by part",
+		"omissions section of " + reviewKnowledgePath + " whose recorded text authorizes that visual difference on that picture",
 		"An approve verdict that lists any other difference is refused.\n",
 		"view_image",
 		"governs",
@@ -170,6 +178,9 @@ func TestDesignReferenceMaterialGuidance(t *testing.T) {
 		if !strings.Contains(mWith.Authority, want) {
 			t.Errorf("MaterialOf authority missing %q:\n%s", want, mWith.Authority)
 		}
+	}
+	if strings.Contains(mWith.Authority, "omissions or decisions") {
+		t.Errorf("MaterialOf authority still mentions omissions or decisions:\n%s", mWith.Authority)
 	}
 
 	withoutBlock, _ := setupDesignRefCandidate(t, "# Intent\nNo references.\n", acc)
@@ -242,7 +253,7 @@ func TestDesignReferenceValidation(t *testing.T) {
 			name: "same no with difference accepted and retained",
 			intent: "# Screen\n\n```kogen-design-reference\n" +
 				`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
-				`"accepted_differences":[{"difference":"Header padding is narrower."}]}]` + "\n```\n",
+				`"accepted_differences":[{"difference":"Header padding is narrower.","decision":"dec-header-pad"}]}]` + "\n```\n",
 			acc: &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
 				{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
 			}}},
@@ -258,6 +269,27 @@ func TestDesignReferenceValidation(t *testing.T) {
 			},
 			input:      viewImageInput(refFile, capPath),
 			wantAccept: true,
+		},
+		{
+			name: "same no with unverified decision id refused",
+			intent: "# Screen\n\n```kogen-design-reference\n" +
+				`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
+				`"accepted_differences":[{"difference":"Header padding is narrower.","decision":"dec-proposed"}]}]` + "\n```\n",
+			acc: &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
+				{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
+			}}},
+			args: func(tree string) map[string]any {
+				return map[string]any{
+					"verdict":  "approve",
+					"findings": []any{},
+					"design_references": []any{map[string]any{
+						"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+						"same": "no", "differences": []any{"Header padding is narrower."},
+					}},
+				}
+			},
+			input:       viewImageInput(refFile, capPath),
+			wantContain: "dec-proposed",
 		},
 		{
 			name:   "missing comparison row refused naming entry",
@@ -534,4 +566,234 @@ func TestDesignReferenceNativeImageGate(t *testing.T) {
 	if err := designReferenceImageGateNative("No references.", in.Intent.Role); err != nil {
 		t.Errorf("got error %v without design-reference block, want nil", err)
 	}
+}
+
+const reviewOmissionsKnowledgeFixture = `# Knowledge for the Review phase
+
+## Principles
+
+### Match screens (accepted decision dec-principle)
+
+## Owner decisions for this repository
+
+### Keep screen renderers deterministic (accepted decision dec-repo-rule)
+
+## Accepted decisions of product lumen
+
+### Return 404 on unknown item (accepted decision dec-product-api)
+### Keep compact alerts layout (proposed decision dec-draft-alerts)
+
+## Brand
+
+### Brand dark surface palette (accepted decision brand-dark-palette)
+
+## Retired omissions
+
+### Old waiver (accepted decision dec-retired-sec)
+
+## Superseded omissions
+
+### Replaced waiver (accepted decision dec-superseded-sec)
+
+## Rejected omissions
+
+### Denied waiver (accepted decision dec-rejected-sec)
+
+## Accepted omissions
+
+### Omit Activity history section on Account overview (accepted decision dec-omit-activity)
+The Activity history section is omitted until the server feed API ships.
+### Use outlined bookmark icon in Detail header (accepted decision dec-outlined-bookmark, revision 1)
+Use an outlined bookmark icon instead of filled.
+### One status dot per day on Week schedule (confirmed decision dec-single-dot)
+Show one green dot per day.
+### Draft idea (proposed decision dec-proposed)
+` + "```markdown\n### Fenced fake (accepted decision dec-in-fence)\n```\n" + `
+# Top heading
+
+### After top heading (accepted decision dec-after-h1)
+`
+
+func TestAcceptedReviewDecisionsOmissionsOnly(t *testing.T) {
+	t.Parallel()
+	const (
+		refFile = "design/a.png"
+		refSHA  = "1111111111111111111111111111111111111111111111111111111111111111"
+		capPath = ".kogen/local/runs/run-1/captures/a.png"
+		capSHA  = "2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	runCase := func(t *testing.T, knowledge *string, decision string) (*Verdict, []string) {
+		t.Helper()
+		intent := "# Screen\n\n```kogen-design-reference\n" +
+			`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
+			`"accepted_differences":[{"difference":"Shows an omitted difference.","decision":"` + decision + `"}]}]` + "\n```\n"
+		acc := &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
+			{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
+		}}}
+		in, tree := setupDesignRefCandidate(t, intent, acc)
+		kp := filepath.Join(in.Candidate.Root, filepath.FromSlash(reviewKnowledgePath))
+		if knowledge == nil {
+			if err := os.Remove(kp); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.WriteFile(kp, []byte(*knowledge), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		args := map[string]any{
+			"verdict":  "approve",
+			"findings": []any{},
+			"design_references": []any{map[string]any{
+				"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+				"same": "no", "differences": []any{"Shows an omitted difference."},
+			}},
+		}
+		v, problems, err := Validate(in, noopEnv{}, args, viewImageInput(refFile, capPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v, problems
+	}
+	body := reviewOmissionsKnowledgeFixture
+	for _, id := range []string{"dec-omit-activity", "dec-outlined-bookmark", "dec-single-dot"} {
+		t.Run("accepts/"+id, func(t *testing.T) {
+			t.Parallel()
+			v, problems := runCase(t, &body, id)
+			if v == nil || len(problems) > 0 || len(v.DesignReferences) != 1 {
+				t.Fatalf("got v=%+v problems=%v, want accepted with 1 design reference", v, problems)
+			}
+		})
+	}
+	for _, id := range []string{
+		"dec-principle",
+		"dec-repo-rule",
+		"dec-product-api",
+		"dec-draft-alerts",
+		"brand-dark-palette",
+		"dec-retired-sec",
+		"dec-superseded-sec",
+		"dec-rejected-sec",
+		"dec-proposed",
+		"dec-in-fence",
+		"dec-after-h1",
+		"dec-missing",
+		"Omit Activity history section on Account overview",
+	} {
+		t.Run("refuses/"+id, func(t *testing.T) {
+			t.Parallel()
+			v, problems := runCase(t, &body, id)
+			if v != nil {
+				t.Fatalf("got accepted for %q, want refusal", id)
+			}
+			got := strings.Join(problems, "\n")
+			for _, want := range []string{unacceptedDifferencePrefix, refFile, id, "omissions section of " + reviewKnowledgePath} {
+				if !strings.Contains(got, want) {
+					t.Errorf("refusal missing %q: %q", want, got)
+				}
+			}
+		})
+	}
+	t.Run("missing review.md refuses decision id", func(t *testing.T) {
+		t.Parallel()
+		v, problems := runCase(t, nil, "dec-omit-activity")
+		if v != nil {
+			t.Fatalf("got accepted without %s, want refusal", reviewKnowledgePath)
+		}
+		got := strings.Join(problems, "\n")
+		if !strings.Contains(got, "dec-omit-activity") || !strings.Contains(got, reviewKnowledgePath) {
+			t.Errorf("got %q, want decision id and %s", got, reviewKnowledgePath)
+		}
+	})
+}
+
+func TestDesignReferenceLegacyRefusalAndLazyRead(t *testing.T) {
+	t.Parallel()
+	const (
+		refFile = "design/a.png"
+		refSHA  = "1111111111111111111111111111111111111111111111111111111111111111"
+		capPath = ".kogen/local/runs/run-1/captures/a.png"
+		capSHA  = "2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	t.Run("legacy and missing decision refusals name difference and what to record", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name, diff, raw string
+		}{
+			{"b1 legacy request field", "Title is truncated to one line.", `[{"difference":"Title is truncated to one line.","request":"leave everything else as it is today"}]`},
+			{"b2 missing decision field", "Bottom row is clipped.", `[{"difference":"Bottom row is clipped."}]`},
+			{"b3 blank decision field", "Control is shifted.", `[{"difference":"Control is shifted.","decision":" "}]`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				intent := "# Screen\n\n```kogen-design-reference\n" +
+					`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png",` +
+					`"accepted_differences":` + tc.raw + `}]` + "\n```\n"
+				acc := &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
+					{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
+				}}}
+				in, tree := setupDesignRefCandidate(t, intent, acc)
+				args := map[string]any{
+					"verdict":  "approve",
+					"findings": []any{},
+					"design_references": []any{map[string]any{
+						"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+						"same": "no", "differences": []any{tc.diff},
+					}},
+				}
+				v, problems, err := Validate(in, noopEnv{}, args, viewImageInput(refFile, capPath))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v != nil {
+					t.Fatalf("got accepted, want refusal")
+				}
+				got := strings.Join(problems, "\n")
+				for _, want := range []string{
+					unacceptedDifferencePrefix,
+					refFile,
+					tc.diff,
+					"decision ID",
+					"omissions section of " + reviewKnowledgePath,
+					"in the request",
+				} {
+					if !strings.Contains(got, want) {
+						t.Errorf("refusal missing %q: %q", want, got)
+					}
+				}
+			})
+		}
+	})
+	t.Run("approve without differences does not read review.md", func(t *testing.T) {
+		t.Parallel()
+		intent := "# Screen\n\n```kogen-design-reference\n" +
+			`[{"file":"` + refFile + `","sha256":"` + refSHA + `","governs":"Primary layout","capture":"a.png"}]` + "\n```\n"
+		acc := &verify.Acceptance{Captures: &verify.AcceptanceCaptures{Kept: []verify.KeptCapture{
+			{Name: "a.png", Path: capPath, SHA256: capSHA, Tree: "$TREE"},
+		}}}
+		in, tree := setupDesignRefCandidate(t, intent, acc)
+		kp := filepath.Join(in.Candidate.Root, filepath.FromSlash(reviewKnowledgePath))
+		if err := os.Remove(kp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(kp, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{
+			"verdict":  "approve",
+			"findings": []any{},
+			"design_references": []any{map[string]any{
+				"file": refFile, "reference_sha256": refSHA, "capture_sha256": capSHA, "capture_tree": tree,
+				"same": "yes", "differences": []any{},
+			}},
+		}
+		v, problems, err := Validate(in, noopEnv{}, args, viewImageInput(refFile, capPath))
+		if err != nil {
+			t.Fatalf("unexpected error reading %s: %v", reviewKnowledgePath, err)
+		}
+		if v == nil || len(problems) > 0 || len(v.DesignReferences) != 1 {
+			t.Fatalf("got v=%+v problems=%v, want accepted with 1 design reference", v, problems)
+		}
+	})
 }
