@@ -273,11 +273,16 @@ func MaterialOf(in Input) (MaterialSet, error) {
 		modelText = "\n# model.qnt\n\n" + unreadableNotice(modelPath, err) + "\n"
 	}
 	// A pure-removal Intent has no acceptance.feature. Only an absent file says so.
+	request := IsRequestIntent(in.Intent.Text)
+	featureText := ""
 	feature, err := readFile(c.Root, project.FeaturePath(in.Intent.Slug))
-	if errors.Is(err, fs.ErrNotExist) {
-		feature = []byte(noFeatureNotice + "\n")
-	} else if err != nil {
+	switch {
+	case err == nil:
+		featureText = "# acceptance.feature\n\n" + string(feature) + "\n"
+	case !errors.Is(err, fs.ErrNotExist):
 		return MaterialSet{}, err
+	case !request:
+		featureText = "# acceptance.feature\n\n" + noFeatureNotice + "\n\n"
 	}
 	readme := "(no README.md)"
 	// The project instructions are the README of the Build's start: a builder's edit of it is
@@ -292,17 +297,22 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	} else if t, ok := repo.Show(c.Start, "README.md"); ok {
 		readme = t
 	}
+	instructions := "# Project instructions (README.md)\n\n" + readme + "\n\n"
+	testingRules := "# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n"
+	if request {
+		instructions, testingRules = "", ""
+	}
 	var checks []string
 	for _, check := range in.Evidence.Commands.Checks {
 		checks = append(checks, check.Name+": "+check.Run)
 	}
 	acceptanceRun := in.Evidence.Commands.Acceptance
 	authority := "# Intent\n\n" + in.Intent.Text + "\n" +
-		"# acceptance.feature\n\n" + string(feature) + "\n" +
+		featureText +
 		modelText + "\n" +
-		"# Project instructions (README.md)\n\n" + readme + "\n\n" +
+		instructions +
 		project.SourceMessage(in.Intent.Source) + "\n\n" +
-		"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
+		testingRules +
 		"# Protected paths and configured commands\n\n" +
 		"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
 		"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +

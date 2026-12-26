@@ -378,6 +378,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 		return Result{}, custodyInvalid("the candidate changed after " + when + ": " + treeDrift(in.Candidate, cur, s.pass.Tree))
 	}
 
+	s.brief.Lean = IsRequestIntent(in.Intent.Text)
 	task := executor.Task{
 		Role: executor.RoleReview, Root: in.Candidate.Root, Brief: s.brief,
 		Protected: in.Candidate.Protected, Excluded: in.Candidate.Excluded, Model: role.Model, Effort: role.Effort,
