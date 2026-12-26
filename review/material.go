@@ -45,6 +45,30 @@ const replacementsNotice = ": it holds approved replacements of protected files;
 // noFeatureNotice is the authority's acceptance section of an Intent without acceptance.feature.
 const noFeatureNotice = "This Intent has no acceptance scenarios: it is a pure removal verified by its one-time proofs."
 
+const requestIntentModelLine = "Model: not applicable — the request is the whole contract"
+
+// IsRequestIntent reports whether text is a request Intent: it has the exact
+// "Model: not applicable — the request is the whole contract" line before its first
+// second-level heading and has a "## Request" section.
+func IsRequestIntent(text string) bool {
+	hasModel := false
+	hasRequest := false
+	seenH2 := false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "## ") {
+			seenH2 = true
+			if line == "## Request" {
+				hasRequest = true
+			}
+			continue
+		}
+		if !seenH2 && line == requestIntentModelLine {
+			hasModel = true
+		}
+	}
+	return hasModel && hasRequest
+}
+
 // MaterialSet is what the reviewer reads about one green pass.
 type MaterialSet struct {
 	// Authority is the stable part: the approved contract and the commands.
@@ -272,42 +296,62 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		modelText = "\n# model.qnt\n\n" + unreadableNotice(modelPath, err) + "\n"
 	}
+	requestIntent := IsRequestIntent(in.Intent.Text)
 	// A pure-removal Intent has no acceptance.feature. Only an absent file says so.
+	// A request Intent omits the acceptance section when acceptance.feature is absent.
+	featureSection := ""
 	feature, err := readFile(c.Root, project.FeaturePath(in.Intent.Slug))
 	if errors.Is(err, fs.ErrNotExist) {
-		feature = []byte(noFeatureNotice + "\n")
+		if !requestIntent {
+			featureSection = "# acceptance.feature\n\n" + noFeatureNotice + "\n\n"
+		}
 	} else if err != nil {
 		return MaterialSet{}, err
-	}
-	readme := "(no README.md)"
-	// The project instructions are the README of the Build's start: a builder's edit of it is
-	// candidate data. A README of the approved baseline is the one exception: its checkout
-	// bytes are the approved ones.
-	if slices.Contains(c.Protected, "README.md") {
-		if t, err := readFile(c.Root, "README.md"); err == nil {
-			readme = string(t)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			readme = unreadableNotice("README.md", err)
-		}
-	} else if t, ok := repo.Show(c.Start, "README.md"); ok {
-		readme = t
+	} else {
+		featureSection = "# acceptance.feature\n\n" + string(feature) + "\n"
 	}
 	var checks []string
 	for _, check := range in.Evidence.Commands.Checks {
 		checks = append(checks, check.Name+": "+check.Run)
 	}
 	acceptanceRun := in.Evidence.Commands.Acceptance
-	authority := "# Intent\n\n" + in.Intent.Text + "\n" +
-		"# acceptance.feature\n\n" + string(feature) + "\n" +
-		modelText + "\n" +
-		"# Project instructions (README.md)\n\n" + readme + "\n\n" +
-		project.SourceMessage(in.Intent.Source) + "\n\n" +
-		"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
-		"# Protected paths and configured commands\n\n" +
-		"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
-		"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +
-		"Project checks: " + strings.Join(checks, "; ") + ".\n" +
-		"Acceptance: " + acceptanceRun + ".\n\n"
+	var authority string
+	if requestIntent {
+		authority = "# Intent\n\n" + in.Intent.Text + "\n" +
+			featureSection +
+			modelText + "\n" +
+			project.SourceMessage(in.Intent.Source) + "\n\n" +
+			"# Protected paths and configured commands\n\n" +
+			"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
+			"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +
+			"Project checks: " + strings.Join(checks, "; ") + ".\n" +
+			"Acceptance: " + acceptanceRun + ".\n\n"
+	} else {
+		readme := "(no README.md)"
+		// The project instructions are the README of the Build's start: a builder's edit of it is
+		// candidate data. A README of the approved baseline is the one exception: its checkout
+		// bytes are the approved ones.
+		if slices.Contains(c.Protected, "README.md") {
+			if t, err := readFile(c.Root, "README.md"); err == nil {
+				readme = string(t)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				readme = unreadableNotice("README.md", err)
+			}
+		} else if t, ok := repo.Show(c.Start, "README.md"); ok {
+			readme = t
+		}
+		authority = "# Intent\n\n" + in.Intent.Text + "\n" +
+			featureSection +
+			modelText + "\n" +
+			"# Project instructions (README.md)\n\n" + readme + "\n\n" +
+			project.SourceMessage(in.Intent.Source) + "\n\n" +
+			"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
+			"# Protected paths and configured commands\n\n" +
+			"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
+			"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +
+			"Project checks: " + strings.Join(checks, "; ") + ".\n" +
+			"Acceptance: " + acceptanceRun + ".\n\n"
+	}
 
 	if len(lockedCopyDeclarations(in.Intent.Text)) > 0 {
 		authority += "For each explicit kogen-locked-copy obligation, observe the candidate at the specified surface and record what the cited evidence shows, not the approved expectations. Include its requirement row with the observed surface, exact visible copy, accessible role and accessible name together in rendered (surface, copy, role, name).\n\n"

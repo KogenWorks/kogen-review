@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +12,9 @@ import (
 	"testing"
 
 	gitpkg "github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-executor/core"
+	"github.com/KogenAI/kogen-executor/executor"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -360,5 +363,268 @@ func TestMaterialWithoutAcceptanceFeature(t *testing.T) {
 	_, e := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}})
 	if e == nil {
 		t.Error("unreadable feature: got no error, want one")
+	}
+}
+
+const (
+	testRequestIntentText = "# Fix bug\n\nSlug: test\nModel: not applicable — the request is the whole contract\nAcceptance:\n\n## Request\nFix the bug.\n"
+	testModelIntentText   = "# Fix bug\n\nSlug: test\nModel: not applicable — no meaningful state\nAcceptance:\n\n## Decisions\n- Keep it simple. (source: request)\n"
+)
+
+func TestIsRequestIntent(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "valid LF", text: testRequestIntentText, want: true},
+		{name: "valid CRLF", text: strings.ReplaceAll(testRequestIntentText, "\n", "\r\n"), want: true},
+		{name: "model after h2", text: "# Fix bug\n\nSlug: test\n\n## Request\nModel: not applicable — the request is the whole contract\n", want: false},
+		{name: "missing request section", text: "# Fix bug\n\nSlug: test\nModel: not applicable — the request is the whole contract\n\n## Decisions\n- D1\n", want: false},
+		{name: "request heading with suffix", text: "# Fix bug\n\nSlug: test\nModel: not applicable — the request is the whole contract\n\n## Request details\nFix it.\n", want: false},
+		{name: "different model line", text: "# Fix bug\n\nSlug: test\nModel: not applicable — no meaningful state\n\n## Request\nFix it.\n", want: false},
+		{name: "quint model", text: "# Fix bug\n\nSlug: test\nModel: .kogen/intents/test/model.qnt invariants=Inv seed=1 samples=10 steps=10\n\n## Request\nFix it.\n", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsRequestIntent(tc.text); got != tc.want {
+				t.Errorf("IsRequestIntent(%q): got %v, want %v", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthorityOfARequestIntentWithoutAcceptanceFeature(t *testing.T) {
+	const feature = ".kogen/intents/test/acceptance.feature"
+	r := newEdgeRepo(t)
+	r.write("README.md", "PROJECT_README_MARKER\n")
+	r.write("app.txt", "before\n")
+	r.remove(feature)
+	start := r.commit("start", nil)
+	r.write("app.txt", "after\n")
+	r.commit("candidate", nil)
+	tree := r.git("rev-parse", "HEAD^{tree}")
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start, Tree: tree}
+	in := Input{
+		Candidate: c,
+		Intent:    Intent{Slug: "test", Text: testRequestIntentText},
+		Evidence:  Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+	}
+	m, err := MaterialOf(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, m.Authority, "# Intent", "# Protected paths and configured commands")
+	wantAbsent(t, m.Authority,
+		"# Project instructions (README.md)",
+		"PROJECT_README_MARKER",
+		"# Testing rules (docs/testing-rules.md)",
+		"# acceptance.feature",
+		noFeatureNotice,
+	)
+
+	// When acceptance.feature exists on disk, include it while still omitting README and testing rules.
+	r.write(feature, "Feature: Custom\n")
+	mWithFeature, err := MaterialOf(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, mWithFeature.Authority, "# acceptance.feature", "Feature: Custom")
+	wantAbsent(t, mWithFeature.Authority,
+		"# Project instructions (README.md)",
+		"PROJECT_README_MARKER",
+		"# Testing rules (docs/testing-rules.md)",
+	)
+
+	// When acceptance.feature exists but cannot be read, still return the read error.
+	r.remove(feature)
+	if err := os.Mkdir(filepath.Join(r.root, feature), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MaterialOf(in); err == nil {
+		t.Error("unreadable feature on request Intent: got nil error, want non-nil")
+	}
+}
+
+func TestAuthorityOfAModelIntentKeepsReadmeAndTestingRules(t *testing.T) {
+	const feature = ".kogen/intents/test/acceptance.feature"
+	r := newEdgeRepo(t)
+	r.write("README.md", "PROJECT_README_MARKER\n")
+	r.write("app.txt", "before\n")
+	r.remove(feature)
+	start := r.commit("start", nil)
+	r.write("app.txt", "after\n")
+	r.commit("candidate", nil)
+	tree := r.git("rev-parse", "HEAD^{tree}")
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start, Tree: tree}
+	m, err := MaterialOf(Input{
+		Candidate: c,
+		Intent:    Intent{Slug: "test", Text: testModelIntentText},
+		Evidence:  Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, m.Authority,
+		"# Project instructions (README.md)",
+		"PROJECT_README_MARKER",
+		"# Testing rules (docs/testing-rules.md)",
+		"# acceptance.feature",
+		noFeatureNotice,
+	)
+}
+
+func TestRequestIntentIgnoresQuotedDesignReferenceAndLockedCopy(t *testing.T) {
+	const quotedFences = "\nQuoted design reference:\n\n```kogen-design-reference\n[{\"file\":\"design/a.png\",\"sha256\":\"refhash\",\"governs\":\"Header\",\"capture\":\"a.png\"}]\n```\n\nQuoted locked copy:\n\n```kogen-locked-copy\n[{\"requirement\":\"R1\",\"surface\":\"dialog\",\"copy\":\"Pay\",\"role\":\"button\",\"name\":\"Pay\"}]\n```\n"
+	r := newEdgeRepo(t)
+	r.write("app.txt", "before\n")
+	r.write("scripts/screen", "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(r.root, "scripts/screen"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := r.commit("start", nil)
+	r.write("app.txt", "after\n")
+	r.commit("candidate", nil)
+	tree := r.git("rev-parse", "HEAD^{tree}")
+	c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start, Tree: tree}
+
+	reqText := testRequestIntentText + quotedFences
+	otherText := testModelIntentText + quotedFences
+
+	if got := designReferenceDeclarations(reqText); got != nil {
+		t.Errorf("designReferenceDeclarations(request): got %v, want nil", got)
+	}
+	if got := lockedCopyDeclarations(reqText); got != nil {
+		t.Errorf("lockedCopyDeclarations(request): got %v, want nil", got)
+	}
+	if got := designReferenceDeclarations(otherText); len(got) != 1 {
+		t.Errorf("designReferenceDeclarations(other): got %d entries, want 1", len(got))
+	}
+	if got := lockedCopyDeclarations(otherText); len(got) != 1 {
+		t.Errorf("lockedCopyDeclarations(other): got %d entries, want 1", len(got))
+	}
+
+	reqIn := Input{
+		Candidate: c,
+		Intent:    Intent{Slug: "test", Text: reqText},
+		Evidence:  Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+		Number:    1,
+		Run:       Run{ID: "run-req", Dir: t.TempDir()},
+	}
+	mReq, err := MaterialOf(reqIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAbsent(t, mReq.Authority, "design_references", "# Screen review", "For each explicit kogen-locked-copy obligation")
+	_, reqProblems, err := Validate(reqIn, &wideEnv{}, map[string]any{"verdict": "approve", "findings": []any{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reqProblems) != 0 {
+		t.Errorf("Validate(request): got %d problems (%v), want 0", len(reqProblems), reqProblems)
+	}
+
+	otherIn := Input{
+		Candidate: c,
+		Intent:    Intent{Slug: "test", Text: otherText},
+		Evidence:  Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+		Number:    1,
+		Run:       Run{ID: "run-other", Dir: t.TempDir()},
+	}
+	mOther, err := MaterialOf(otherIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, mOther.Authority, "design_references", "# Screen review", "For each explicit kogen-locked-copy obligation")
+	_, otherProblems, err := Validate(otherIn, &wideEnv{}, map[string]any{"verdict": "approve", "findings": []any{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(otherProblems) == 0 {
+		t.Error("Validate(other): got 0 problems, want > 0")
+	}
+}
+
+func TestExternalReviewSetsLeanBriefForRequestIntent(t *testing.T) {
+	cases := []struct {
+		name       string
+		intentText string
+		multiPart  bool
+		wantLean   bool
+	}{
+		{name: "request single session", intentText: testRequestIntentText, multiPart: false, wantLean: true},
+		{name: "other single session", intentText: testModelIntentText, multiPart: false, wantLean: false},
+		{name: "request multi part", intentText: testRequestIntentText, multiPart: true, wantLean: true},
+		{name: "other multi part", intentText: testModelIntentText, multiPart: true, wantLean: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newEdgeRepo(t)
+			r.write("app.txt", "before\n")
+			start := r.commit("start", nil)
+			if tc.multiPart {
+				r.write("a.txt", strings.Repeat("line a of multi-part source\n", 400))
+				r.write("b.txt", strings.Repeat("line b of multi-part source\n", 400))
+			} else {
+				r.write("app.txt", "after\n")
+			}
+			r.commit("candidate", nil)
+			tree := r.git("rev-parse", "HEAD^{tree}")
+			c := Candidate{Root: r.root, Repo: gitpkg.New(r.root, nil), Start: start, Tree: tree}
+
+			var measured []executor.Brief
+			wx := &wideExec{}
+			if tc.multiPart {
+				wx.limit = 16000
+				wx.size = func(b executor.Brief) int {
+					measured = append(measured, b)
+					return len(b.Dynamic)
+				}
+			} else {
+				wx.size = func(b executor.Brief) int {
+					measured = append(measured, b)
+					return len(b.Stable) + len(b.Dynamic)
+				}
+			}
+			sx := sizedWide{wx}
+			in := Input{
+				Candidate: c,
+				Intent:    Intent{Slug: "test", Text: tc.intentText, Role: project.Role{Provider: "claude", Model: "test", Effort: "low"}},
+				Evidence:  Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}},
+				Tools: Tools{
+					Round: func(ctx context.Context, sess executor.Session, in executor.Input) (executor.RoundResult, error) {
+						return sess.Round(ctx, in)
+					},
+				},
+				Number: 1,
+				Run:    Run{ID: "run-lean", Dir: t.TempDir()},
+			}
+			res, err := NewExternal(sx, sx.Describe(), 2).Review(context.Background(), in, &wideEnv{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Record.Verdict != "approve" {
+				t.Fatalf("verdict: got %q, want approve", res.Record.Verdict)
+			}
+			if len(measured) == 0 {
+				t.Fatal("measured briefs: got 0, want > 0")
+			}
+			if tc.multiPart && len(wx.briefs) < 2 {
+				t.Fatalf("started multi-part briefs: got %d, want >= 2", len(wx.briefs))
+			}
+			if !tc.multiPart && len(wx.briefs) != 1 {
+				t.Fatalf("started single-session briefs: got %d, want 1", len(wx.briefs))
+			}
+			for i, b := range measured {
+				if b.Lean != tc.wantLean {
+					t.Errorf("measured brief %d Lean: got %v, want %v", i, b.Lean, tc.wantLean)
+				}
+			}
+			for i, b := range wx.briefs {
+				if b.Lean != tc.wantLean {
+					t.Errorf("started brief %d Lean: got %v, want %v", i, b.Lean, tc.wantLean)
+				}
+			}
+		})
 	}
 }

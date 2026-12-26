@@ -68,6 +68,7 @@ var _ = func(
 	var (
 		_ string = b.Stable
 		_ string = b.Dynamic
+		_ bool   = b.Lean
 
 		_ string = d.Name
 

@@ -32,6 +32,9 @@ const lockedCopyFence = "```kogen-locked-copy"
 // order. A block that is not a JSON array of objects with string fields, or an entry whose
 // requirement identifier is blank, declares nothing.
 func lockedCopyDeclarations(text string) []lockedCopy {
+	if IsRequestIntent(text) {
+		return nil
+	}
 	var out []lockedCopy
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	fence := ""

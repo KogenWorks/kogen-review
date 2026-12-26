@@ -69,6 +69,9 @@ const unacceptedDifferencePrefix = "comparison row lists a difference that is no
 // sha256, governs, and capture (file non-blank) declare nothing. The optional
 // accepted_differences never affects whether an entry is declared (acceptedDifferences).
 func designReferenceDeclarations(text string) []designReference {
+	if IsRequestIntent(text) {
+		return nil
+	}
 	var out []designReference
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	fence := ""

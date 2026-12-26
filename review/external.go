@@ -158,11 +158,12 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	stable := authority + "\n" + reviewTask
 	dir := filepath.Join(in.Run.Dir, "executor-review")
 
+	lean := IsRequestIntent(in.Intent.Text)
 	// The complete first prompt, source included, is measured before anything is sent: one that
 	// fits is the review in one session, a larger one is reviewed in ordered parts.
-	whole := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: m.Source})
+	whole := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: m.Source, Lean: lean})
 	if whole > x.promptLimit() {
-		return x.reviewInParts(ctx, v, role, pass, m, authority, whole, dir)
+		return x.reviewInParts(ctx, v, role, pass, m, authority, whole, dir, lean)
 	}
 	env.Progress(fmt.Sprintf("kogen: reviewing (review %d)", in.Number))
 	ev, err := writeReviewMaterial(dir, in.Number, pass.Tree, stable, m.Source, m.Files)
@@ -170,7 +171,7 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 		return Result{}, err
 	}
 	return x.session(ctx, v, role, ev, dir, reviewSend{
-		brief: executor.Brief{Stable: stable, Dynamic: m.Source}, sessionDir: filepath.Join(dir, "session"), pass: pass, base: pass,
+		brief: executor.Brief{Stable: stable, Dynamic: m.Source, Lean: lean}, sessionDir: filepath.Join(dir, "session"), pass: pass, base: pass,
 	})
 }
 
@@ -193,7 +194,7 @@ func reviewStop(detail string) *sys.Error {
 // reviewInParts reviews a source whose complete prompt does not fit one session: the exact
 // source is cut into ordered parts, each with its own fresh session whose complete prompt fits.
 // Mandatory material that leaves no room for source stops before anything is sent.
-func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, authority string, whole int, dir string) (Result, error) {
+func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, authority string, whole int, dir string, lean bool) (Result, error) {
 	in, env := v.in, v.env
 	stable := authority + "\n" + reviewPartsTask
 	// A large generated file is checked against its regenerating command before anything is
@@ -224,7 +225,7 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 	c := &reviewParter{
 		source: m.PartsSource, sum: core.HashHex([]byte(m.PartsSource)), checks: m.Checks, catalog: string(catalog), carry: carry, blocks: blocks, ceiling: x.promptLimit(),
 		measure: func(dynamic string) int {
-			return reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: dynamic})
+			return reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: dynamic, Lean: lean})
 		},
 	}
 	ev, err := writeReviewMaterial(dir, in.Number, pass.Tree, stable, m.PartsSource, m.Files)
@@ -249,7 +250,7 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 	texts := c.texts(cuts)
 	// Every part is written and its complete prompt measured before the first is sent.
 	for i, text := range texts {
-		part, err := x.stagePart(stable, dir, in.Number, i+1, len(texts), text, cuts[i], nil, 0)
+		part, err := x.stagePart(stable, dir, in.Number, i+1, len(texts), text, cuts[i], nil, 0, lean)
 		if err != nil {
 			return Result{}, err
 		}
@@ -278,7 +279,7 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 			slices.Sort(list)
 			list = slices.Compact(list)
 			if !slices.Equal(list, rendered) {
-				if cuts, texts, err = x.recut(c, stable, dir, ev, k, cuts, list); err != nil {
+				if cuts, texts, err = x.recut(c, stable, dir, ev, k, cuts, list, lean); err != nil {
 					return Result{}, err
 				}
 				rendered, n = list, len(cuts)
@@ -286,7 +287,7 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 		}
 		env.Progress(fmt.Sprintf("kogen: reviewing (review %d, part %d of %d)", in.Number, k, n))
 		approved, err := x.session(ctx, v, role, ev, dir, reviewSend{
-			brief: executor.Brief{Stable: stable, Dynamic: texts[k-1]}, sessionDir: filepath.Join(dir, fmt.Sprintf("part-%d", k)),
+			brief: executor.Brief{Stable: stable, Dynamic: texts[k-1], Lean: lean}, sessionDir: filepath.Join(dir, fmt.Sprintf("part-%d", k)),
 			part: k, pass: current, base: pass, repairRounds: repairs,
 		})
 		repairs = approved.Repairs
@@ -310,8 +311,8 @@ func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Ro
 
 // stagePart measures the complete first prompt of part k of n and retains its text privately. The
 // prompt over the ceiling stops before anything is sent.
-func (x External) stagePart(stable, dir string, review, k, n int, text string, cut reviewCut, shown []string, more int) (Part, error) {
-	prompt := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: text})
+func (x External) stagePart(stable, dir string, review, k, n int, text string, cut reviewCut, shown []string, more int, lean bool) (Part, error) {
+	prompt := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: text, Lean: lean})
 	if prompt > x.promptLimit() {
 		return Part{}, reviewStop(fmt.Sprintf("the prompt of part %d of %d for executor %s is %d bytes, over the inclusive %d-byte ceiling", k, n, x.desc.Name, prompt, x.promptLimit()))
 	}
@@ -330,7 +331,7 @@ func (x External) stagePart(stable, dir string, review, k, n int, text string, c
 // measured before part k is sent; their evidence replaces the entries of those numbers, the
 // entries end at the new count and the files of numbers beyond it are removed. Parts already sent
 // and the source are unchanged.
-func (x External) recut(c *reviewParter, stable, dir string, ev *Material, k int, cuts []reviewCut, list []string) ([]reviewCut, []string, error) {
+func (x External) recut(c *reviewParter, stable, dir string, ev *Material, k int, cuts []reviewCut, list []string, lean bool) ([]reviewCut, []string, error) {
 	section, shown, more := repairedSection(list)
 	c.repaired = section
 	tail, err := c.cutFrom(k, cuts[k-1].From)
@@ -341,7 +342,7 @@ func (x External) recut(c *reviewParter, stable, dir string, ev *Material, k int
 	tailTexts := c.textsFrom(k, tail)
 	parts := slices.Clone(ev.ReviewParts[:k-1])
 	for i, text := range tailTexts {
-		part, err := x.stagePart(stable, dir, ev.Review, k+i, n, text, tail[i], shown, more)
+		part, err := x.stagePart(stable, dir, ev.Review, k+i, n, text, tail[i], shown, more, lean)
 		if err != nil {
 			return nil, nil, err
 		}
