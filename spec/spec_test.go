@@ -2164,7 +2164,8 @@ func makeBindings() []stepBinding {
 				}()
 				go func() {
 					defer wg.Done()
-					r2, h2 := makeCheckout("version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: fail\n      run: 'false'\n")
+					r2, h2 := makeCheckout("version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: fail\n      run: 'test ! -f broken.txt'\n")
+					writeText(t, filepath.Join(r2, "broken.txt"), "broken\n")
 					c2, o2, _ = runCLI(t, w.bin, []string{"HOME=" + home, "TMPDIR=" + t.TempDir(), "KOGEN_PROVIDER_URL=" + w.srv.URL}, "-root", r2, "-start", h2, "-slug", "tiny", "-model", "m")
 				}()
 				wg.Wait()

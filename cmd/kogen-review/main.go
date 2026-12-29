@@ -40,14 +40,15 @@ func main() {
 
 // result is the line the command prints on stdout.
 type result struct {
-	Verdict   string           `json:"verdict"`
-	Findings  []map[string]any `json:"findings"`
-	Tree      string           `json:"tree"`
-	Repairs   int              `json:"repairs"`
-	Run       string           `json:"run"`
-	Error     *stop            `json:"error"`
-	Invalid   *invalid         `json:"invalid"`
-	Submitted *submitted       `json:"submitted"`
+	Verdict          string            `json:"verdict"`
+	Findings         []map[string]any  `json:"findings"`
+	Tree             string            `json:"tree"`
+	Repairs          int               `json:"repairs"`
+	Run              string            `json:"run"`
+	Error            *stop             `json:"error"`
+	Invalid          *invalid          `json:"invalid"`
+	Submitted        *submitted        `json:"submitted"`
+	UnreliableChecks []unreliableCheck `json:"unreliable_checks,omitempty"`
 }
 
 type submitted struct {
@@ -182,13 +183,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stopSignals()
 	e := &env{s: s, client: provider.NewClient("kogen-review"), dir: dir, intact: intact}
 	log := &verificationLog{}
+	verifyTools := verify.Tools{Node: os.Getenv("KOGEN_NODE"), Quint: os.Getenv("KOGEN_QUINT"), Cucumber: os.Getenv("KOGEN_CUCUMBER")}
 	var pass verify.Pass
 	var verifyErr error
 	empty := len(cfg.Checks) == 0 && len(expected) == 0 && (intent.Model == nil || intent.Model.None) && cfg.Acceptance == nil
 	if empty && len(cfg.Setup) == 0 {
 		pass = verify.Pass{N: 1, Tree: tree, Model: verify.ModelNone}
 	} else {
-		pass, verifyErr = verify.Verify(s.Context(), s, verify.Input{Root: abs, Repo: repo, Config: cfg, Intent: intent, Start: commit, N: 1, RunDir: dir, Tools: verify.Tools{Node: os.Getenv("KOGEN_NODE"), Quint: os.Getenv("KOGEN_QUINT"), Cucumber: os.Getenv("KOGEN_CUCUMBER")}, Log: log})
+		pass, verifyErr = verify.Verify(s.Context(), s, verify.Input{Root: abs, Repo: repo, Config: cfg, Intent: intent, Start: commit, N: 1, RunDir: dir, Tools: verifyTools, Log: log})
 	}
 	if verifyErr != nil {
 		pass = log.partial(tree, cfg, intent)
@@ -232,10 +234,30 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	var unreliable []unreliableCheck
+	var checkReruns []unreliableCheck
+	if verifyErr == nil && state == "failed" {
+		outcome, rerunErr := rerunFailedChecks(s.Context(), s, repo, cfg, expected, intent.Model, commit, tree, verifyTools, pass)
+		if rerunErr != nil {
+			verifyErr = rerunErr
+			state = "unavailable"
+		} else {
+			state = outcome.state
+			pass = outcome.pass
+			unreliable = outcome.unreliable
+			checkReruns = outcome.reruns
+		}
+	}
 	if state != "passed" {
 		pass.Green = false
 	}
 	record := map[string]any{"state": state, "pass": pass, "events": log.events}
+	if len(unreliable) > 0 {
+		record["unreliable_checks"] = unreliable
+	}
+	if len(checkReruns) > 0 {
+		record["check_reruns"] = checkReruns
+	}
 	if verifyErr != nil {
 		record["error"] = verifyErr.Error()
 	}
@@ -252,6 +274,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		out, code := report(review.Result{}, sys.Fail("verification", state, detail, 1))
 		out.Run = dir
 		out.Tree = pass.Tree
+		out.UnreliableChecks = unreliable
 		line, _ := json.Marshal(out)
 		fmt.Fprintf(stdout, "%s\n", line)
 		return code
@@ -276,6 +299,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	res, err := review.Independent{}.Review(s.Context(), in, e)
 	out, code := report(res, err)
 	out.Run = dir
+	out.UnreliableChecks = unreliable
 	line, _ := json.Marshal(out)
 	fmt.Fprintf(stdout, "%s\n", line)
 	return code
