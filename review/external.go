@@ -359,6 +359,12 @@ func (x External) recut(c *reviewParter, stable, dir string, ev *Material, k int
 	return append(slices.Clone(cuts[:k-1]), tail...), append(texts, tailTexts...), nil
 }
 
+func lockedProtected(c Candidate) []string {
+	return slices.DeleteFunc(slices.Clone(c.Protected), func(path string) bool {
+		return slices.ContainsFunc(c.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == path })
+	})
+}
+
 // session is one fresh session of the external review (the whole review, or one part): the
 // external review loop of rounds, verdict validation, custody checks and evaluation.
 func (x External) session(ctx context.Context, v *xreview, role project.Role, ev *Material, dir string, s reviewSend) (Result, error) {
@@ -378,7 +384,7 @@ func (x External) session(ctx context.Context, v *xreview, role project.Role, ev
 
 	task := executor.Task{
 		Role: executor.RoleReview, Root: in.Candidate.Root, Brief: s.brief,
-		Protected: in.Candidate.Protected, Excluded: in.Candidate.Excluded, Model: role.Model, Effort: role.Effort,
+		Protected: lockedProtected(in.Candidate), Excluded: in.Candidate.Excluded, Model: role.Model, Effort: role.Effort,
 		StartTree: in.Candidate.Start, RunID: in.Run.ID, Home: in.Tools.Home, MaxRounds: x.maxRounds,
 		Schema: reviewSchema(), Dir: s.sessionDir,
 	}

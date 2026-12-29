@@ -31,16 +31,11 @@ import (
 // complete text of added files) goes inline in the opening message when the
 // whole request fits the caller's working window (Env.Prepare); otherwise it moves to pinned
 // parts there. An external review whose complete prompt does not fit one session reviews the
-// parts source in ordered parts (parts.go). One added file is named without its text: the
-// Intent's protected replacements file when it is in the protected baseline.
+// parts source in ordered parts (parts.go).
 
 // MaterialPartBytes is the most source bytes in one part of the reviewer's pinned source (and
 // the room an external review's mandatory prompt must leave for source).
 const MaterialPartBytes = 6000
-
-// replacementsNotice follows the heading of the Intent's protected-changes.json, in place of its
-// base64 text.
-const replacementsNotice = ": it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file"
 
 // noFeatureNotice is the authority's acceptance section of an Intent without acceptance.feature.
 const noFeatureNotice = "This Intent has no acceptance scenarios: it is a pure removal verified by its one-time proofs."
@@ -151,6 +146,18 @@ type MaterialSegment struct {
 // MaterialFileText is an added text file as it appears in the source.
 type MaterialFileText struct{ Path, Heading, Content string }
 
+func allowedProtectedList(edits []project.ProtectedEdit) string {
+	if len(edits) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Allowed protected edits (approved by this Intent; edit only for the stated reason and preserve every check):\n")
+	for _, edit := range edits {
+		b.WriteString("- " + edit.Path + ": " + edit.Reason + "\n")
+	}
+	return b.String()
+}
+
 // MaterialOf is the review material of in's green pass (in.Evidence.Pass): the changes between
 // the candidate's start commit and the pass's tree, read from the candidate's checkout and Git
 // repository, under the authority of the approved Intent, the project instructions, the testing
@@ -206,7 +213,6 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	var texts []MaterialFileText
 	var catalog []map[string]any
 	var parts []string
-	replacements := project.IntentDir(in.Intent.Slug) + "/protected-changes.json"
 	for _, p := range changed {
 		if renames[p] {
 			continue
@@ -269,8 +275,6 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			} else {
 				parts = append(parts, heading+"\nSubproject commit "+entry.Object)
 			}
-		case !wasThere && p == replacements && slices.Contains(c.Protected, p):
-			parts = append(parts, heading+replacementsNotice)
 		case utf8.ValidString(content) && !strings.Contains(content, "\x00"):
 			if wasThere {
 				parts = append(parts, heading+" (changed; hunks in diff)")
@@ -323,6 +327,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			project.SourceMessage(in.Intent.Source) + "\n\n" +
 			"# Protected paths and configured commands\n\n" +
 			"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
+			allowedProtectedList(c.AllowedProtected) +
 			"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +
 			"Project checks: " + strings.Join(checks, "; ") + ".\n" +
 			"Acceptance: " + acceptanceRun + ".\n\n"
@@ -348,6 +353,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
 			"# Protected paths and configured commands\n\n" +
 			"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
+			allowedProtectedList(c.AllowedProtected) +
 			"Fixers: " + strings.Join(in.Evidence.Commands.Fix, "; ") + ".\n" +
 			"Project checks: " + strings.Join(checks, "; ") + ".\n" +
 			"Acceptance: " + acceptanceRun + ".\n\n"

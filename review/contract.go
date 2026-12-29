@@ -64,10 +64,11 @@ type Candidate struct {
 	Repo  *git.Repo
 	Start string
 	Tree  string
-	// Protected are the approved files the candidate may not change and Excluded the paths
-	// outside it, as an external reviewer's task carries them.
-	Protected []string
-	Excluded  []string
+	// Protected are the approved files, locked unless AllowedProtected names them, and Excluded
+	// the paths outside them; an external reviewer's task carries only the locked ones.
+	Protected        []string
+	AllowedProtected []project.ProtectedEdit
+	Excluded         []string
 	// Builder is the implementer's executor session ("" for the native builder): a reviewer
 	// session is never it.
 	Builder string

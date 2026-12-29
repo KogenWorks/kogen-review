@@ -17,6 +17,8 @@ var promptFiles embed.FS
 // SubmitReviewTool is the reviewer's submission tool.
 const SubmitReviewTool = "submit_review"
 
+const ProtectedEditsRule = "Allowed protected edits: inspect the full diff of every allowed protected file against its stated reason in Authority and confirm no check was removed, skipped or weakened. When an edit exceeds its approved reason or weakens a check, repair it or report a blocking finding. A protected file that is not allowed may never change."
+
 // SilencingRule is the review rule on comments, annotations and lint configuration that silence a
 // check; the native reviewer's instructions and the external review task both carry it.
 const SilencingRule = "Repair what a check reports; never add a comment or annotation that silences a check, and never change a lint configuration, unless the approved Intent permits that exact rule and file. When the Intent permits one, check that the reason it gives is true for the code or configuration it covers; when it is false, remove the silence and repair the code, or report a blocking finding."
@@ -82,7 +84,7 @@ func promptFile(name string) string {
 // ReviewerInstructions are the native reviewer's instructions, byte for byte what the model
 // receives: the reviewer prompt and the limit-raise rule.
 func ReviewerInstructions() string {
-	return promptFile("reviewer") + "\n" + StaleRedundantRule + "\n" + SilencingRule + "\n" + LimitRaises + "\n" + RequirementsRule + "\n" + recordedProbeRule + "\n" + SharedTestSupportRule + "\n" + ProbeInputsRule + "\n" + RefreshRule + "\n" + nativeUnsupportedClaimsRule + "\n"
+	return promptFile("reviewer") + "\n" + StaleRedundantRule + "\n" + ProtectedEditsRule + "\n" + SilencingRule + "\n" + LimitRaises + "\n" + RequirementsRule + "\n" + recordedProbeRule + "\n" + SharedTestSupportRule + "\n" + ProbeInputsRule + "\n" + RefreshRule + "\n" + nativeUnsupportedClaimsRule + "\n"
 }
 
 // ReviewerToolDefinitions returns the model-facing definition of each named tool, in order: the

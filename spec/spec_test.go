@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -474,19 +473,20 @@ func runCLI(t *testing.T, bin string, extraEnv []string, args ...string) (int, s
 func makeBindings() []stepBinding {
 	return append(promiseBindings(), []stepBinding{
 		{
-			re: regexp.MustCompile(`^a review repository with start files "([^"]+)" and "([^"]+)" and README "([^"]+)"$`),
+			re: regexp.MustCompile(`^a review repository with start files "([^"]+)", "([^"]+)" and "([^"]+)" and README "([^"]+)"$`),
 			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
-				readme := strings.ReplaceAll(m[3], `\n`, "\n")
+				readme := strings.ReplaceAll(m[4], `\n`, "\n")
 				intent := "# Ordinary\n\nSlug: ord\nModel: not applicable — ordinary\nAcceptance:\n- .kogen/intents/ord/acceptance.feature\n"
 				w.in, w.env = makeRepoInput(t, "ord", intent, "Feature: Ord\n  Scenario: Ok\n    Then ok\n", map[string]string{
 					m[1]:        "before\n",
 					m[2]:        "gone\n",
+					m[3]:        "check one\ncheck two\n",
 					"README.md": readme,
 				}, nil, nil)
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the candidate edits "([^"]+)", deletes "([^"]+)", adds UTF-8 "([^"]+)", adds binary "([^"]+)", and adds protected "([^"]+)"$`),
+			re: regexp.MustCompile(`^the candidate edits "([^"]+)", deletes "([^"]+)", adds UTF-8 "([^"]+)", adds binary "([^"]+)", and edits allowed protected "([^"]+)"$`),
 			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
 				root := w.in.Candidate.Root
 				writeText(t, filepath.Join(root, m[1]), "after\n")
@@ -495,11 +495,10 @@ func makeBindings() []stepBinding {
 				}
 				writeText(t, filepath.Join(root, m[3]), "hello added\n")
 				writeFileMode(t, filepath.Join(root, m[4]), []byte{0x00, 'B', 'I', 'N', 'S', 'E', 'N', 'T', 'I', 'N', 'E', 'L', 0xff, 0xfe}, 0o644)
-				repPath := project.IntentDir("ord") + "/" + m[5]
-				secretB64 := base64.StdEncoding.EncodeToString([]byte("RAW_BASE64_SENTINEL_CONTENT"))
-				writeText(t, filepath.Join(root, repPath), `[{"path":".kogen/project.yaml","before":"`+secretB64+`","after":"`+secretB64+`"}]`)
+				writeText(t, filepath.Join(root, m[5]), "check one\ncheck three\n")
 				writeText(t, filepath.Join(root, "README.md"), "Checkout README\n")
-				w.in.Candidate.Protected = []string{repPath}
+				w.in.Candidate.Protected = []string{m[5]}
+				w.in.Candidate.AllowedProtected = []project.ProtectedEdit{{Path: m[5], Reason: "run the new suite"}}
 				refreshTree(t, &w.in)
 			},
 		},
@@ -513,7 +512,7 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the material catalog records changed "([^"]+)", deleted "([^"]+)", added "([^"]+)", added "([^"]+)", and added protected-changes$`),
+			re: regexp.MustCompile(`^the material catalog records changed "([^"]+)", deleted "([^"]+)", added "([^"]+)", added "([^"]+)", and changed the allowed protected file$`),
 			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
 				statuses := map[string]string{}
 				for _, entry := range w.mat.Files {
@@ -531,8 +530,7 @@ func makeBindings() []stepBinding {
 						t.Fatalf("wrong hash/size for %s: sha=%s size=%d", p, sha, size)
 					}
 				}
-				repPath := project.IntentDir("ord") + "/protected-changes.json"
-				want := map[string]string{m[1]: "changed", m[2]: "deleted", m[3]: "added", m[4]: "added", repPath: "added"}
+				want := map[string]string{m[1]: "changed", m[2]: "deleted", m[3]: "added", m[4]: "added", w.in.Candidate.AllowedProtected[0].Path: "changed"}
 				for p, ws := range want {
 					if statuses[p] != ws {
 						t.Fatalf("catalog status for %s: got %q want %q", p, statuses[p], ws)
@@ -541,11 +539,11 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the material source contains the diff of "([^"]+)" and "([^"]+)", the full text of "([^"]+)", a binary marker for "([^"]+)", and the protected-changes notice without raw base64$`),
+			re: regexp.MustCompile(`^the material source contains the diff of "([^"]+)" and "([^"]+)", the full text of "([^"]+)", a binary marker for "([^"]+)", and the full diff of the allowed protected file$`),
 			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
 				src := w.mat.Source
-				repPath := project.IntentDir("ord") + "/protected-changes.json"
-				for _, want := range []string{"diff --git a/" + m[1], "-before", "+after", "diff --git a/" + m[2], m[3], "hello added", m[4], "(binary)", "--- " + repPath} {
+				allowed := w.in.Candidate.AllowedProtected[0].Path
+				for _, want := range []string{"diff --git a/" + m[1], "-before", "+after", "diff --git a/" + m[2], m[3], "hello added", m[4], "(binary)", "diff --git a/" + allowed, " check one\n-check two\n+check three\n"} {
 					if !strings.Contains(src, want) {
 						t.Fatalf("source missing %q:\n%s", want, src)
 					}
@@ -553,18 +551,14 @@ func makeBindings() []stepBinding {
 				if strings.Contains(src, "BINSENTINEL") {
 					t.Fatalf("source leaked binary bytes")
 				}
-				secretB64 := base64.StdEncoding.EncodeToString([]byte("RAW_BASE64_SENTINEL_CONTENT"))
-				if strings.Contains(src, secretB64) {
-					t.Fatalf("source leaked protected-changes base64")
-				}
-				inUnprot := w.in
-				inUnprot.Candidate.Protected = nil
-				mUnprot, err := review.MaterialOf(inUnprot)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(mUnprot.Source, secretB64) {
-					t.Fatalf("unprotected protected-changes.json should include raw content")
+			},
+		},
+		{
+			re: regexp.MustCompile(`^the material authority lists the allowed protected edit with its reason$`),
+			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
+				const want = "Allowed protected edits (approved by this Intent; edit only for the stated reason and preserve every check):\n- guard.sh: run the new suite\n"
+				if !strings.Contains(w.mat.Authority, want) {
+					t.Fatalf("authority got %q, want %q", w.mat.Authority, want)
 				}
 			},
 		},

@@ -163,12 +163,12 @@ func promiseCatalog(t *testing.T, _ *reviewWorld) {
 			t.Fatalf("testing rules are empty")
 		}
 	}
-	protected, _ := plainRepo(t, map[string]string{"a": "a\n"}, map[string][]byte{".kogen/intents/p/protected-changes.json": []byte("[\"SECRETBODY\"]\n")})
-	protected.Candidate.Protected = []string{".kogen/intents/p/protected-changes.json"}
-	_, after, ok := strings.Cut(material(t, protected).Source, "--- .kogen/intents/p/protected-changes.json")
-	line, _, _ := strings.Cut(after, "\n")
-	if !ok || !strings.Contains(line, "protected") || !strings.Contains(line, "replace") {
-		t.Fatalf("protected replacements notice: %q", line)
+	allowed, _ := plainRepo(t, map[string]string{"guard.sh": "check one\n"}, map[string][]byte{"guard.sh": []byte("check two\n")})
+	allowed.Candidate.Protected = []string{"guard.sh"}
+	allowed.Candidate.AllowedProtected = []project.ProtectedEdit{{Path: "guard.sh", Reason: "run the new suite"}}
+	shown := material(t, allowed)
+	if !strings.Contains(shown.Source, "\n-check one\n+check two\n") || !strings.Contains(shown.Authority, "\n- guard.sh: run the new suite\n") {
+		t.Fatalf("allowed protected edit got source %q and authority %q, want the full diff and the listed reason", shown.Source, shown.Authority)
 	}
 }
 

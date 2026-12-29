@@ -44,6 +44,7 @@ func TestPromptsAreByteEqualToTheElixirFunctions(t *testing.T) {
 	}
 	comparedText := func() string {
 		text := strings.Replace(ReviewerInstructions(), "\n"+LimitRaises+"\n", "", 1)
+		text = strings.Replace(text, "\n"+ProtectedEditsRule+"\n", "\n", 1)
 		return strings.Replace(text, reviewerBatchParagraph, reviewerOldSentence, 1)
 	}
 	if *update {
@@ -181,6 +182,7 @@ func TestReviewerBatchPromptBytesAndToolSchema(t *testing.T) {
 	text = strings.Replace(text, "\n"+SharedTestSupportRule+"\n", "\n", 1)
 	text = strings.Replace(text, "\n"+ProbeInputsRule+"\n", "\n", 1)
 	text = strings.Replace(text, "\n"+RefreshRule+"\n", "\n", 1)
+	text = strings.Replace(text, "\n"+ProtectedEditsRule+"\n", "\n", 1)
 	if strings.Contains(text, reviewerOldSentence) || strings.Count(text, reviewerBatchParagraph) != 1 {
 		t.Fatal("reviewer must replace exactly the old batching sentence")
 	}
@@ -251,6 +253,17 @@ func TestEveryReviewTextCarriesTheSilencingRuleBeforeTheLimitRule(t *testing.T) 
 		}
 		if !strings.Contains(text, "\n"+first+" "+second+"\nLimit raises:") {
 			t.Errorf("%s: got no silencing line directly before the limit rule, want one", name)
+		}
+	}
+}
+
+func TestEveryReviewTextCarriesTheProtectedEditsRule(t *testing.T) {
+	for name, text := range map[string]string{"instructions": ReviewerInstructions(), "on_demand": Prompt(true), "reviewTask": reviewTask, "reviewPartsTask": reviewPartsTask} {
+		if got := strings.Count(text, ProtectedEditsRule); got != 1 {
+			t.Errorf("%s: got %d copies of the protected edits rule, want 1", name, got)
+		}
+		if !strings.Contains(text, "\n"+ProtectedEditsRule+"\n"+SilencingRule+"\n") {
+			t.Errorf("%s: got no protected edits rule directly before the silencing rule, want one", name)
 		}
 	}
 }

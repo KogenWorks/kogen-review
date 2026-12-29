@@ -6,7 +6,8 @@
 
 - `Files` lists every changed, added, or deleted path with `path`, `status`, `mode`, `git_object`, `bytes`, and `sha256`.
 - Existing and deleted paths appear in the diff against start HEAD; added UTF-8 files appear with full text; binary added files are marked `(binary)` without raw bytes.
-- An added `.kogen/intents/<slug>/protected-changes.json` listed in `Candidate.Protected` is replaced by a short notice naming it as approved protected replacements instead of repeating its base64 body.
+- An edited file named in `Candidate.AllowedProtected` is catalogued and diffed in full like any other file.
+- When `Candidate.AllowedProtected` is not empty, `Authority` lists each entry as `- <path>: <reason>` under `Allowed protected edits`, below the protected paths.
 - For an ordinary (non-request) Intent, `Authority` includes the Intent text, `acceptance.feature`, `README.md` read from start HEAD (or from the checkout when `README.md` is in `Candidate.Protected`), testing rules, protected paths, and configured commands.
 
 ## Request Intents receive lean authority (`@MAT-2`)

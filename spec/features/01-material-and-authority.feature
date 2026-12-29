@@ -1,12 +1,13 @@
 Feature: Review material and authority
 
   @MAT-1
-  Scenario: Ordinary review material catalogs changes, diffs existing paths, and hides protected-changes base64
-    Given a review repository with start files "app.txt" and "old.txt" and README "Start README\n"
-    When the candidate edits "app.txt", deletes "old.txt", adds UTF-8 "added.txt", adds binary "blob.bin", and adds protected "protected-changes.json"
+  Scenario: Ordinary review material catalogs changes, diffs existing paths, and shows allowed protected edits in full
+    Given a review repository with start files "app.txt", "old.txt" and "guard.sh" and README "Start README\n"
+    When the candidate edits "app.txt", deletes "old.txt", adds UTF-8 "added.txt", adds binary "blob.bin", and edits allowed protected "guard.sh"
     And review material is built for the ordinary Intent
-    Then the material catalog records changed "app.txt", deleted "old.txt", added "added.txt", added "blob.bin", and added protected-changes
-    And the material source contains the diff of "app.txt" and "old.txt", the full text of "added.txt", a binary marker for "blob.bin", and the protected-changes notice without raw base64
+    Then the material catalog records changed "app.txt", deleted "old.txt", added "added.txt", added "blob.bin", and changed the allowed protected file
+    And the material source contains the diff of "app.txt" and "old.txt", the full text of "added.txt", a binary marker for "blob.bin", and the full diff of the allowed protected file
+    And the material authority lists the allowed protected edit with its reason
     And the material authority contains start README and testing rules, and switches to checkout README when README is protected
     And the catalog holds exactly the changed paths with their Git mode, object, size and SHA-256, and diffs and added texts are whole
 

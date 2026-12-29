@@ -4,11 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	gitpkg "github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -103,7 +103,7 @@ func TestMaterialRenameCopyAndHunkLocations(t *testing.T) {
 
 // sharedSupportMaterial is the material of a candidate that rewrites the files of start (path to
 // text) with candidate (a nil text deletes the path), under the protected baseline protected.
-func sharedSupportMaterial(t *testing.T, start, candidate map[string]string, protected ...string) MaterialSet {
+func committedCandidate(t *testing.T, start, candidate map[string]string) Candidate {
 	t.Helper()
 	root := t.TempDir()
 	run := func(args ...string) string {
@@ -139,8 +139,13 @@ func sharedSupportMaterial(t *testing.T, start, candidate map[string]string, pro
 	run("add", "-A")
 	run("commit", "-qm", "candidate")
 	tree := run("rev-parse", "HEAD^{tree}")
-	c := Candidate{Root: root, Repo: gitpkg.New(root, nil), Start: startRev, Tree: tree, Protected: protected}
-	m, e := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test", Text: "# Intent\n"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}})
+	return Candidate{Root: root, Repo: gitpkg.New(root, nil), Start: startRev, Tree: tree}
+}
+
+func sharedSupportMaterial(t *testing.T, start, candidate map[string]string) MaterialSet {
+	t.Helper()
+	c := committedCandidate(t, start, candidate)
+	m, e := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test", Text: "# Intent\n"}, Evidence: Evidence{Pass: verify.Pass{Tree: c.Tree, Green: true, Clean: true}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -252,80 +257,45 @@ func TestSharedTestSupportLineWithNamedPath(t *testing.T) {
 	}
 }
 
-func TestMaterialNamesApprovedReplacementsWithoutTheirText(t *testing.T) {
+func TestMaterialListsAllowedProtectedEditsInAuthority(t *testing.T) {
 	const (
-		replaced = "features/steps/list__steps.js"
-		own      = ".kogen/intents/test/protected-changes.json"
-		other    = ".kogen/intents/other/protected-changes.json"
-		ordinary = "features/steps/test__steps.js"
-		// The replacement of "one" by "two" in replaced, as base64.
-		replacement = "[\n  {\n    \"path\": \"features/steps/list__steps.js\",\n    \"before\": \"b25lCg==\",\n    \"after\": \"dHdvCg==\"\n  }\n]\n"
-		named       = "--- " + own + " (added; mode 100644): it holds approved replacements of protected files; Kogen holds each replaced file to exactly these bytes, so the diff of that file is the change; the checkout holds this file\n"
-		full        = "--- " + own + " (added; mode 100644)\n" + replacement
+		edited = "scripts/check.sh"
+		listed = "Allowed protected edits (approved by this Intent; edit only for the stated reason and preserve every check):\n- scripts/check.sh: run the new suite\n"
 	)
-	// same is 30,000 bytes of short lines, so the large replaced file holds over 60,000 bytes.
-	same := strings.Repeat("same\n", 6000)
-	cases := []struct {
-		name          string
-		before, after string
-		added         map[string]string
-		protected     []string
-		want          []string
-		absent        []string
-		under         int
-	}{
-		{name: "own protected file", before: "one\n", after: "two\n", protected: []string{replaced, own},
-			want: []string{named, "\n-one\n+two\n"}, absent: []string{"b25lCg==", "dHdvCg=="}},
-		{name: "large replaced file", before: same + "one\n" + same, after: same + "two\n" + same, protected: []string{replaced, own},
-			want: []string{named, "\n-one\n+two\n"}, under: 2000},
-		{name: "other added files", before: "one\n", after: "two\n",
-			added:     map[string]string{other: "another replacement\n", ordinary: "ordinary text\n"},
-			protected: []string{replaced, own, other, ordinary},
-			want: []string{named,
-				"--- " + other + " (added; mode 100644)\nanother replacement\n",
-				"--- " + ordinary + " (added; mode 100644)\nordinary text\n"}},
-		{name: "own file outside the protected baseline", before: "one\n", after: "two\n", protected: []string{replaced},
-			want: []string{full}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			candidate := map[string]string{replaced: tc.after, own: replacement}
-			for p, s := range tc.added {
-				candidate[p] = s
+	for name, text := range map[string]string{
+		"ordinary": "# Intent\n",
+		"request":  "# Intent\n\n" + requestIntentModelLine + "\n\n## Request\nx\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := committedCandidate(t, map[string]string{edited: "check one\ncheck two\n"}, map[string]string{edited: "check one\ncheck three\n"})
+			c.Protected = []string{edited}
+			in := Input{Candidate: c, Intent: Intent{Slug: "test", Text: text}, Evidence: Evidence{Pass: verify.Pass{Tree: c.Tree, Green: true, Clean: true}}}
+			without, err := MaterialOf(in)
+			if err != nil {
+				t.Fatal(err)
 			}
-			m := sharedSupportMaterial(t, map[string]string{replaced: tc.before}, candidate, tc.protected...)
-			for _, want := range tc.want {
-				if n := strings.Count(m.Source, want); n != 1 {
-					t.Errorf("got %q %d times, want once in %q", want, n, m.Source)
+			if strings.Contains(without.Authority, "Allowed protected edits") {
+				t.Errorf("got an allowed list without allowed edits, want none: %q", without.Authority)
+			}
+			in.Candidate.AllowedProtected = []project.ProtectedEdit{{Path: edited, Reason: "run the new suite"}}
+			m, err := MaterialOf(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, section, _ := strings.Cut(m.Authority, "# Protected paths and configured commands\n")
+			if !strings.Contains(section, listed) {
+				t.Errorf("got authority section %q, want %q", section, listed)
+			}
+			if !strings.Contains(section, "The approved baseline cannot change: scripts/check.sh.\n") {
+				t.Errorf("got authority section %q, want the full protected list", section)
+			}
+			for _, want := range []string{"diff --git a/scripts/check.sh", " check one\n-check two\n+check three\n"} {
+				if !strings.Contains(m.Source, want) {
+					t.Errorf("got source %q, want %q", m.Source, want)
 				}
 			}
-			for _, absent := range tc.absent {
-				if strings.Contains(m.Source, absent) {
-					t.Errorf("got %q in the source, want it left out", absent)
-				}
-			}
-			if tc.under > 0 && len(m.Source) >= tc.under {
-				t.Errorf("got a source of %d bytes, want under %d", len(m.Source), tc.under)
-			}
-			listed := false
-			for _, f := range m.Files {
-				if f["path"] != own {
-					continue
-				}
-				listed = true
-				if f["status"] != "added" || f["bytes"] != 107 || f["sha256"] != "791ee6fcea646eeed5096e12d1a7a8697cfc33a66769ca87801b75d25b439c03" {
-					t.Errorf("got entry %v, want added, 107 bytes and SHA-256 791ee6fc...", f)
-				}
-			}
-			if !listed {
-				t.Errorf("got no changed file %s, want it listed", own)
-			}
-			wantText := slices.Contains(tc.want, full)
-			for _, texts := range [][]MaterialFileText{m.Texts, m.PartsTexts} {
-				got := slices.ContainsFunc(texts, func(f MaterialFileText) bool { return f.Path == own })
-				if got != wantText {
-					t.Errorf("got the text of %s returned: %v, want %v", own, got, wantText)
-				}
+			if len(m.Files) != 1 || m.Files[0]["path"] != edited || m.Files[0]["status"] != "changed" {
+				t.Errorf("got files %v, want only the changed %s", m.Files, edited)
 			}
 		})
 	}
