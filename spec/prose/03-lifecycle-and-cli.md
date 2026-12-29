@@ -4,6 +4,7 @@
 
 - `Independent.Review` approves an unchanged green tree on a valid `approve` submission with 0 repairs, recording `Account.Effect.FirstTreeGreen == true`, `Account.Review.Requests == 1`, and writing `review-1.json`.
 - A valid `changes` submission (with `cannot_repair` included in a `blocking` finding) ends with `candidate/review_blocked`, recording blockers in `Account.Effect`.
+- In a screen review (an approved Intent declaring a `kogen-design-reference` entry with an executable regular file `scripts/screen`), when a `changes` submission arrives with a candidate tree differing from the pass under review and `Session.ReturnedRepair` is false, Kogen sets `Session.ReturnedRepair`, verifies the repaired tree via `Env.Verify`, and returns the verification feedback to the reviewer once before blocking; a second `changes` submission, a `changes` submission without a repair, or a `changes` submission outside a screen review ends immediately with `candidate/review_blocked`. `Session.ReturnedRepair` is preserved across `Session` rebuilds in `retry` and `evaluate`.
 
 ## Exact-tree approval binding and `refresh_verification` (`@LIF-2`)
 

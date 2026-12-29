@@ -182,7 +182,8 @@ type Session struct {
 	PendingRead pendingRead `json:"pending_read,omitempty"`
 	// Repaired: a verdict of this review was already judged and sent back, so the pass it now
 	// works from may hold the reviewer's own verified edits rather than the builder's tree.
-	Repaired bool `json:"repaired,omitempty"`
+	Repaired       bool `json:"repaired,omitempty"`
+	ReturnedRepair bool `json:"returned_repair,omitempty"`
 	// Probes are the commands of the shell calls this review ran, in order: the probes its
 	// verdict's requirements may cite.
 	Probes []string `json:"probes,omitempty"`
@@ -526,7 +527,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {
 		r.sess.GreenTree = pass.Tree
 	}
 	r.sess = Session{
-		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.Rejected, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: true, Repaired: r.sess.Repaired, Seen: pass.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
+		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.Rejected, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: true, Repaired: r.sess.Repaired, ReturnedRepair: r.sess.ReturnedRepair, Seen: pass.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
 		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
@@ -666,16 +667,28 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 		"verdict": verdict.Verdict, "findings": findings,
 	})
 
+	returnRepair := false
 	if verdict.Verdict == "changes" {
-		e := sys.Fail("candidate", "review_blocked",
-			"the reviewer could not resolve a substantive blocker within the approved Intent; edits are left in place", 1)
-		for _, line := range blockerLines(findings) {
-			e.Lines = append(e.Lines, "review: "+line)
+		if !r.sess.ReturnedRepair && tree != r.pass.Tree {
+			screen, err := screenReviewGuidance(r.in.Intent.Text, r.in.Candidate.Root)
+			if err != nil {
+				return Result{}, false, err
+			}
+			returnRepair = screen != ""
 		}
-		for _, u := range unverified {
-			e.Lines = append(e.Lines, `review: unverified requirement "`+u["requirement"]+`": focused check `+u["check"])
+		if returnRepair {
+			r.sess.ReturnedRepair = true
+		} else {
+			e := sys.Fail("candidate", "review_blocked",
+				"the reviewer could not resolve a substantive blocker within the approved Intent; edits are left in place", 1)
+			for _, line := range blockerLines(findings) {
+				e.Lines = append(e.Lines, "review: "+line)
+			}
+			for _, u := range unverified {
+				e.Lines = append(e.Lines, `review: unverified requirement "`+u["requirement"]+`": focused check `+u["check"])
+			}
+			return Result{Record: review, Pass: r.pass, Repairs: r.sess.RepairRounds, Environment: r.environment()}, false, e
 		}
-		return Result{Record: review, Pass: r.pass, Repairs: r.sess.RepairRounds, Environment: r.environment()}, false, e
 	}
 
 	// An approval binds the seen tree: only an approval of the contents whose bytes reached the
@@ -702,7 +715,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	// Rows count only for the pass they were checked against: none are checked on an edited tree,
 	// and a verification run here has captures the reviewer has not compared.
 	uncompared := len(designReferenceDeclarations(r.in.Intent.Text)) > 0 && (verified || len(verdict.DesignReferences) == 0)
-	if tree == seen && final.Green && final.Tree == tree && !uncompared {
+	if !returnRepair && tree == seen && final.Green && final.Tree == tree && !uncompared {
 		approved := review
 		if err := env.Reviewed(approved); err != nil {
 			return Result{}, false, err
@@ -776,7 +789,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	}
 	r.pass = final
 	r.sess = Session{
-		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.RejectedBase, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: r.sess.Reopened, Repaired: true, Seen: final.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
+		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.RejectedBase, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: r.sess.Reopened, Repaired: true, ReturnedRepair: r.sess.ReturnedRepair, Seen: final.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
 		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
