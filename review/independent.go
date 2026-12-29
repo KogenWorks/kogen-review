@@ -23,7 +23,6 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-coordinator/route"
-	"github.com/KogenAI/kogen-coordinator/rules"
 	"github.com/KogenAI/kogen-executor/agent"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-loop/provider"
@@ -223,10 +222,6 @@ type Session struct {
 	// ran it up to this checkpoint: the review's account (account.go) sums them over a resume.
 	Blockers []string `json:"blockers,omitempty"`
 	WallMS   int64    `json:"wall_ms,omitempty"`
-	// StudioRules is the scoped Studio rule snapshot this review applies (its rules, content_hash,
-	// origin, retrieved_at and fallback_reason), retained so a resume keeps the rules the review
-	// started with and checks findings against them; absent when none was applied.
-	StudioRules *rules.Snapshot `json:"studio_rules,omitempty"`
 	// OpenedImages are the repo-relative paths this native review opened successfully with
 	// view_image, retained across working-context resets and resume.
 	OpenedImages []string `json:"opened_images,omitempty"`
@@ -331,9 +326,7 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 		diagnostic = append(slices.Clone(diagnostic), map[string]any{"role": "user",
 			"content": "Staged plan context for this independent review." + nav})
 	}
-	// The scoped Studio rule snapshot is read first, before any material or model request: an
-	// unconfigured project reviews standalone, any other failure stops the review unchanged.
-	snap, messages, err := reviewKnowledge(ctx, in.Candidate.Root)
+	messages, err := reviewKnowledge(in.Candidate.Root)
 	if err != nil {
 		return Result{}, err
 	}
@@ -358,7 +351,7 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	}
 	base := pass
 	r.pass, r.base, r.tools, r.nativeTools = pass, &base, tools, nativeTools
-	r.sess = Session{Role: role, Input: input, Usage: core.ZeroTokens(), Seen: pass.Tree, GreenTree: pass.Tree, StudioRules: snap}
+	r.sess = Session{Role: role, Input: input, Usage: core.ZeroTokens(), Seen: pass.Tree, GreenTree: pass.Tree}
 	return r.loop(ctx, nil, "")
 }
 
@@ -534,7 +527,7 @@ func (r *run) retry(ctx context.Context) (Result, error) {
 	}
 	r.sess = Session{
 		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.Rejected, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: true, Repaired: r.sess.Repaired, Seen: pass.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
-		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules, OpenedImages: r.sess.OpenedImages,
+		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
 	return r.loop(ctx, nil, "")
@@ -784,7 +777,7 @@ func (r *run) evaluate(ctx context.Context, verdict Verdict, tree string) (res R
 	r.pass = final
 	r.sess = Session{
 		Role: r.sess.Role, Usage: r.sess.Usage, Requests: r.sess.Requests, Attempts: attempts, Rejected: r.sess.Rejected, RejectedBase: r.sess.RejectedBase, NoTool: r.sess.NoTool, Restored: r.sess.Restored, ProseTurns: r.sess.ProseTurns, ForcedRequests: r.sess.ForcedRequests, ForcedAnswered: r.sess.ForcedAnswered, Reopened: r.sess.Reopened, Repaired: true, Seen: final.Tree, Refreshed: r.sess.Refreshed, GreenTree: r.sess.GreenTree, Probes: r.sess.Probes, ProbeRuns: r.sess.ProbeRuns, Listed: r.sess.Listed, FocusRequested: r.sess.FocusRequested, FocusGranted: r.sess.FocusGranted, FocusOpen: r.sess.FocusOpen, ToolEvidence: r.sess.ToolEvidence, ToolProgress: r.sess.ToolProgress, PendingRead: r.sess.PendingRead, PrevUnread: r.sess.PrevUnread, RepairRounds: r.sess.RepairRounds, FailureIdentities: r.sess.FailureIdentities, FailureStreak: r.sess.FailureStreak,
-		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, StudioRules: r.sess.StudioRules, OpenedImages: r.sess.OpenedImages,
+		Windows: r.sess.Windows, ResetUnread: r.sess.ResetUnread, Blockers: r.sess.Blockers, WallMS: r.sess.WallMS, OpenedImages: r.sess.OpenedImages,
 		Input: slices.Concat(r.sess.Input, []any{map[string]any{"role": "user", "content": feedback}}),
 	}
 	if err := r.save(route.StageReview); err != nil {
@@ -1563,10 +1556,6 @@ func (r *run) validateSubmission(args map[string]any, input []any) (*Verdict, []
 				problems = append(problems, fmt.Sprintf("%s:%d: line is past the end of the file, which has %d lines", path, line, lines))
 				continue
 			}
-		}
-		if rp := r.ruleProblem(f); rp != nil {
-			problems = append(problems, rp...)
-			continue
 		}
 		recorded := maps.Clone(f)
 		recorded["path"] = clean

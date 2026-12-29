@@ -32,4 +32,4 @@ sh spec/check.sh
 
 ## Outside this spec
 
-Live provider network calls, OS signal interruption handling (`SIGINT`/`SIGTERM`), and live Studio rules server fetches are outside this offline spec.
+Live provider network calls and OS signal interruption handling (`SIGINT`/`SIGTERM`) are outside this offline spec.

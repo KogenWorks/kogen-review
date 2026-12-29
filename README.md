@@ -19,12 +19,6 @@ cd kogen-review
 - `contract`: the contract suite: what kogen-build uses, pinned in tests that run in `go test ./...`: the API it calls, the reviewer's checkpoint and record formats, verdict validation, and the native and external review flows over a fake Env, and the review of a saved Git candidate with no Build at all, whose Input and resume checkpoint come from a version 4 checkpoint read from the saved candidate's run folder. An intended interface change edits it together with paired consumer items. See [contract/](contract/).
 - `consumes`: the consumes suites, one per Kogen dependency (`consumes/kogen-coordinator/`, `consumes/kogen-executor/`, `consumes/kogen-loop/`, `consumes/kogen-verification/`): what kogen-review relies on from each producer, pinned in tests that run in `go test ./...` at the versions `go.mod` pins. See each suite's `README.md`.
 
-## Studio rule snapshot
-
-At the start of each fresh review, both reviewers call Coordinator’s `rules.Load` once, before assembling material or sending a request. A checkout without `.kogen/studio-rules.yaml` needs no Studio login. Coordinator handles scope, credentials and caching. A refusal, hold or unavailable error stops Review before the first request.
-
-The native reviewer gets a user message with the snapshot’s origin, hash, retrieval time, fallback and rules. The external reviewer gets the same text in the stable brief for every part. Findings can cite only a rule applied to that review, using `<id>@<revision>`. Native resume uses the checkpoint’s `studio_rules` without fetching again. An external restart begins a fresh review.
-
 ## Review knowledge
 
 Both routes read only `.kogen/local/knowledge/review.md` from the target checkout, once per fresh review. Its full text follows `Knowledge for the Review phase` and a blank line. Absence is allowed. Other read errors stop Review.
