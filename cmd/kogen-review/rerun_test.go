@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func setupRerunRepo(t *testing.T, configYAML string, mutateCandidate func(root s
 	return root, start
 }
 
-func runWithCountingProvider(t *testing.T, root, start string) (int, result, int32, map[string]any) {
+func runWithCountingProvider(t *testing.T, root, start string) (int, result, map[string]any, int32, map[string]any) {
 	t.Helper()
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +93,10 @@ func runWithCountingProvider(t *testing.T, root, start string) (int, result, int
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
 		t.Fatalf("unmarshal stdout: %v; stdout=%q stderr=%q", err, out.String(), stderr.String())
 	}
+	var stdoutMap map[string]any
+	if err := json.Unmarshal(out.Bytes(), &stdoutMap); err != nil {
+		t.Fatalf("unmarshal stdout map: %v; stdout=%q", err, out.String())
+	}
 	t.Cleanup(func() {
 		if res.Run != "" {
 			_ = os.RemoveAll(res.Run)
@@ -105,123 +110,109 @@ func runWithCountingProvider(t *testing.T, root, start string) (int, result, int
 	if err := json.Unmarshal(b, &record); err != nil {
 		t.Fatalf("unmarshal initial-verification.json: %v", err)
 	}
-	return code, res, hits.Load(), record
+	return code, res, stdoutMap, hits.Load(), record
 }
 
-func TestUnreliableCheckRerun(t *testing.T) {
-	t.Run("passes on candidate rerun and runs remaining checks", func(t *testing.T) {
+func assertNoRerunFields(t *testing.T, stdoutMap, record map[string]any) {
+	t.Helper()
+	for _, key := range []string{"unreliable_checks", "check_reruns"} {
+		if _, ok := stdoutMap[key]; ok {
+			t.Fatalf("stdout JSON unexpectedly contains %q: %v", key, stdoutMap)
+		}
+		if _, ok := record[key]; ok {
+			t.Fatalf("initial-verification.json unexpectedly contains %q: %v", key, record)
+		}
+	}
+}
+
+func countLines(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "" {
+		return 0
+	}
+	return len(strings.Split(trimmed, "\n"))
+}
+
+func TestFailingCheckBlocksReview(t *testing.T) {
+	t.Run("fails on candidate and base", func(t *testing.T) {
 		stateDir := t.TempDir()
-		flakyFile := filepath.Join(stateDir, "flaky.count")
-		laterFile := filepath.Join(stateDir, "later.ran")
-		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: flaky\n      run: 'if [ ! -f " + flakyFile + " ]; then echo first > " + flakyFile + "; echo flaky-fail; exit 1; fi; echo flaky-pass'\n    - name: later\n      run: 'echo ran > " + laterFile + "'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
+		runsFile := filepath.Join(stateDir, "runs.log")
+		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: base-red\n      run: 'echo run >> " + runsFile + "; echo base-red-output; exit 3'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
 		root, start := setupRerunRepo(t, cfg, nil)
 
-		_, res, hits, record := runWithCountingProvider(t, root, start)
-		if hits == 0 {
-			t.Fatalf("got 0 provider requests, want > 0 when flaky check passed on rerun; record=%v", record)
-		}
-		if record["state"] != "passed" {
-			t.Fatalf("got state %v, want passed", record["state"])
-		}
-		if len(res.UnreliableChecks) != 1 {
-			t.Fatalf("got %d unreliable checks, want 1: %+v", len(res.UnreliableChecks), res.UnreliableChecks)
-		}
-		u := res.UnreliableChecks[0]
-		if u.Name != "flaky" || u.Reason != "passed_on_candidate_rerun" {
-			t.Fatalf("got unreliable check %+v, want name=flaky reason=passed_on_candidate_rerun", u)
-		}
-		if u.Initial.Status == 0 || u.Candidate.Status != 0 {
-			t.Fatalf("got initial=%d candidate=%d, want initial!=0 candidate==0", u.Initial.Status, u.Candidate.Status)
-		}
-		if _, err := os.Stat(laterFile); err != nil {
-			t.Fatalf("expected later check to run, got error: %v", err)
-		}
-		if _, ok := record["unreliable_checks"]; !ok {
-			t.Fatalf("initial-verification.json missing unreliable_checks: %v", record)
-		}
-	})
-
-	t.Run("fails on both candidate and base", func(t *testing.T) {
-		stateDir := t.TempDir()
-		laterFile := filepath.Join(stateDir, "later.ran")
-		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: base-red\n      run: 'echo base-red-output; exit 3'\n    - name: later\n      run: 'echo ran > " + laterFile + "'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
-		root, start := setupRerunRepo(t, cfg, nil)
-
-		_, res, hits, record := runWithCountingProvider(t, root, start)
-		if hits == 0 {
-			t.Fatalf("got 0 provider requests, want > 0 when check also fails on base; record=%v", record)
-		}
-		if record["state"] != "passed" {
-			t.Fatalf("got state %v, want passed", record["state"])
-		}
-		if len(res.UnreliableChecks) != 1 {
-			t.Fatalf("got %d unreliable checks, want 1: %+v", len(res.UnreliableChecks), res.UnreliableChecks)
-		}
-		u := res.UnreliableChecks[0]
-		if u.Name != "base-red" || u.Reason != "failed_on_base" {
-			t.Fatalf("got unreliable check %+v, want name=base-red reason=failed_on_base", u)
-		}
-		if u.Candidate.Status != 3 || u.Base.Status != 3 {
-			t.Fatalf("got candidate=%d base=%d, want 3 and 3", u.Candidate.Status, u.Base.Status)
-		}
-		if _, err := os.Stat(laterFile); err != nil {
-			t.Fatalf("expected later check to run, got error: %v", err)
-		}
-	})
-
-	t.Run("fails on candidate rerun and passes on base still blocks", func(t *testing.T) {
-		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: regression\n      run: 'test ! -f broken.txt'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
-		root, start := setupRerunRepo(t, cfg, func(root string) {
-			if err := os.WriteFile(filepath.Join(root, "broken.txt"), []byte("broken\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		})
-
-		code, res, hits, record := runWithCountingProvider(t, root, start)
-		if code == 0 {
-			t.Fatalf("got exit 0, want nonzero for real regression")
+		code, res, stdoutMap, hits, record := runWithCountingProvider(t, root, start)
+		if code != 1 {
+			t.Fatalf("got exit code %d, want 1", code)
 		}
 		if hits != 0 {
 			t.Fatalf("got %d provider requests, want 0", hits)
 		}
+		if res.Verdict != "error" {
+			t.Fatalf("got verdict %q, want %q", res.Verdict, "error")
+		}
 		if res.Error == nil || res.Error.Class != "verification" || res.Error.Reason != "failed" {
 			t.Fatalf("got error %+v, want verification/failed", res.Error)
 		}
-		if len(res.UnreliableChecks) != 0 {
-			t.Fatalf("got unreliable checks %+v, want none", res.UnreliableChecks)
+		if !strings.Contains(res.Error.Detail, "base-red") || !strings.Contains(res.Error.Detail, "base-red-output") {
+			t.Fatalf("got detail %q, want check name and output", res.Error.Detail)
+		}
+		if got := countLines(t, runsFile); got != 1 {
+			t.Fatalf("got %d check runs, want 1", got)
 		}
 		if record["state"] != "failed" {
 			t.Fatalf("got state %v, want failed", record["state"])
 		}
-		if _, ok := record["check_reruns"]; !ok {
-			t.Fatalf("initial-verification.json missing check_reruns: %v", record)
-		}
+		assertNoRerunFields(t, stdoutMap, record)
 	})
 
-	t.Run("flaky check does not hide later real regression", func(t *testing.T) {
+	t.Run("fails once and would pass on second run", func(t *testing.T) {
 		stateDir := t.TempDir()
+		runsFile := filepath.Join(stateDir, "runs.log")
 		flakyFile := filepath.Join(stateDir, "flaky.count")
-		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: flaky\n      run: 'if [ ! -f " + flakyFile + " ]; then echo first > " + flakyFile + "; exit 1; fi'\n    - name: regression\n      run: 'test ! -f broken.txt'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
-		root, start := setupRerunRepo(t, cfg, func(root string) {
-			if err := os.WriteFile(filepath.Join(root, "broken.txt"), []byte("broken\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		})
+		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: flaky\n      run: 'echo run >> " + runsFile + "; if [ ! -f " + flakyFile + " ]; then echo first > " + flakyFile + "; echo flaky-fail; exit 1; fi; echo flaky-pass'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
+		root, start := setupRerunRepo(t, cfg, nil)
 
-		code, res, hits, record := runWithCountingProvider(t, root, start)
-		if code == 0 || hits != 0 {
-			t.Fatalf("got code=%d hits=%d, want nonzero and 0", code, hits)
+		code, res, stdoutMap, hits, record := runWithCountingProvider(t, root, start)
+		if code != 1 {
+			t.Fatalf("got exit code %d, want 1", code)
+		}
+		if hits != 0 {
+			t.Fatalf("got %d provider requests, want 0", hits)
+		}
+		if res.Verdict != "error" {
+			t.Fatalf("got verdict %q, want %q", res.Verdict, "error")
+		}
+		if res.Error == nil || res.Error.Class != "verification" || res.Error.Reason != "failed" {
+			t.Fatalf("got error %+v, want verification/failed", res.Error)
+		}
+		if !strings.Contains(res.Error.Detail, "flaky") || !strings.Contains(res.Error.Detail, "flaky-fail") {
+			t.Fatalf("got detail %q, want check name and output", res.Error.Detail)
+		}
+		if got := countLines(t, runsFile); got != 1 {
+			t.Fatalf("got %d check runs, want 1", got)
 		}
 		if record["state"] != "failed" {
 			t.Fatalf("got state %v, want failed", record["state"])
 		}
-		if len(res.UnreliableChecks) != 1 || res.UnreliableChecks[0].Name != "flaky" {
-			t.Fatalf("got unreliable checks %+v, want only flaky", res.UnreliableChecks)
+		assertNoRerunFields(t, stdoutMap, record)
+	})
+
+	t.Run("all checks pass", func(t *testing.T) {
+		cfg := "version: 1\ncommands:\n  setup: []\n  fix: []\n  checks:\n    - name: ok\n      run: 'echo ok'\n  acceptance:\n    run: 'echo {} > \"$KOGEN_ACCEPTANCE_REPORT\"'\n    steps_dir: features/steps\n"
+		root, start := setupRerunRepo(t, cfg, nil)
+
+		_, _, stdoutMap, hits, record := runWithCountingProvider(t, root, start)
+		if hits == 0 {
+			t.Fatalf("got 0 provider requests, want > 0 when all checks pass; record=%v", record)
 		}
-		passMap, _ := record["pass"].(map[string]any)
-		failing, _ := passMap["failing"].([]any)
-		if len(failing) != 1 || failing[0] != "regression" {
-			t.Fatalf("got failing=%v, want [regression]", failing)
+		if record["state"] != "passed" {
+			t.Fatalf("got state %v, want passed", record["state"])
 		}
+		assertNoRerunFields(t, stdoutMap, record)
 	})
 }
