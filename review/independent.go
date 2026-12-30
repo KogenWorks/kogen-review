@@ -337,6 +337,14 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	if err != nil {
 		return Result{}, err
 	}
+	if findings := committedIntentFindings(m.Files); len(findings) > 0 {
+		findings, dropped := cutFindings(findings)
+		base := pass
+		r.pass, r.base = pass, &base
+		r.sess = Session{Role: role, Usage: core.ZeroTokens(), Seen: pass.Tree, GreenTree: pass.Tree}
+		res, _, err := r.evaluate(ctx, Verdict{Verdict: "changes", Findings: findings, Dropped: dropped}, pass.Tree)
+		return res, err
+	}
 	// A review is a fresh conversation: the unfinished observations of an earlier review that
 	// ended without a verdict are not carried into it (Env.Prepare; its archives stay in
 	// custody).

@@ -140,6 +140,14 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	if err != nil {
 		return Result{}, err
 	}
+	if findings := committedIntentFindings(m.Files); len(findings) > 0 {
+		findings, dropped := cutFindings(findings)
+		base := pass
+		r := &run{in: in, env: env, pass: pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: pass.Tree}}
+		res, _, err := r.evaluate(ctx, Verdict{Verdict: "changes", Findings: findings, Dropped: dropped}, pass.Tree)
+		v.defects = append(v.defects, r.sess.Blockers...)
+		return res, err
+	}
 	// The caller's diagnostic data and the staged plan context follow the authority, exactly as
 	// the native reviewer receives them; never the builder's replay, progress or reasoning.
 	authority := m.Authority

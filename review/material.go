@@ -439,6 +439,24 @@ var (
 	lockVersionRe = regexp.MustCompile(`^(\s+[A-Za-z0-9_.-]+ \()([0-9][0-9A-Za-z.+_-]*)(\).*)$`)
 )
 
+func committedIntentFindings(files []map[string]any) []map[string]any {
+	var findings []map[string]any
+	for _, f := range files {
+		path, _ := f["path"].(string)
+		status, _ := f["status"].(string)
+		if (status != "added" && status != "changed") || !strings.HasPrefix(path, ".kogen/intents/") {
+			continue
+		}
+		findings = append(findings, map[string]any{
+			"path":     path,
+			"line":     1,
+			"severity": "blocking",
+			"message":  fmt.Sprintf("committed intent path %s must not be added or modified under .kogen/intents/", path),
+		})
+	}
+	return findings
+}
+
 func pathBase(path string) string { return path[strings.LastIndex(path, "/")+1:] }
 
 // isSharedTestSupportPath reports whether a path of the start commit is a file every test loads
