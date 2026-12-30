@@ -25,7 +25,7 @@ function git(dir, ...args) {
 
 function request(world, n) {
   assert.ok(world.result, 'kogen-review did not run: use "kogen-review runs with the arguments ..." first');
-  assert.ok(world.requests, 'no fake model: use "a fake OpenAI-compatible model that answers in order:" first');
+  assert.ok(world.requests, 'no fake model: use "a fake loopback model that answers in order:" first');
   assert.ok(n >= 1 && n <= world.requests.length,
     `request ${n}: the fake model received ${world.requests.length} requests; kogen-review exited ${world.result.status}\nstdout:\n${world.result.stdout}`);
   return world.requests[n - 1];

@@ -96,8 +96,8 @@ else {
     fs.writeFileSync(this.auditFile,'');this.requests=[];
     this.server=http.createServer((req,res)=>{let body='';req.on('data',d=>body+=d);req.on('end',()=>{this.requests.push(JSON.parse(body));res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'script',choices:[{index:0,message:{role:'assistant',content:null,tool_calls:[{id:'submit',type:'function',function:{name:'submit_review',arguments:JSON.stringify({verdict:'approve',findings:[]})}}]},finish_reason:'tool_calls'}],usage:{prompt_tokens:10,completion_tokens:2}}));});});
     await new Promise(resolve=>this.server.listen(0,'127.0.0.1',resolve));
-    const url=`http://127.0.0.1:${this.server.address().port}/v1`;
-    const result=await new Promise(resolve=>{const c=spawn(bin,['-root',this.root,'-start',this.start,'-slug','tiny','-provider','openai-compatible','-model','scripted','-base-url',url],{env:this.env});let stdout='',stderr='';const timer=setTimeout(()=>c.kill('SIGKILL'),180000);c.stdout.on('data',d=>stdout+=d);c.stderr.on('data',d=>stderr+=d);c.on('close',status=>{clearTimeout(timer);resolve({status,stdout,stderr});});});
+    const url=`http://127.0.0.1:${this.server.address().port}`;
+    const result=await new Promise(resolve=>{const c=spawn(bin,['-root',this.root,'-start',this.start,'-slug','tiny','-provider','chatgpt','-model','scripted'],{env:{...this.env,KOGEN_PROVIDER_URL:url}});let stdout='',stderr='';const timer=setTimeout(()=>c.kill('SIGKILL'),180000);c.stdout.on('data',d=>stdout+=d);c.stderr.on('data',d=>stderr+=d);c.on('close',status=>{clearTimeout(timer);resolve({status,stdout,stderr});});});
     await new Promise(resolve=>this.server.close(resolve));this.server=null;
     assert.ok(result.stdout.endsWith('\n')&&!result.stdout.trim().includes('\n'),`one JSON line: ${JSON.stringify(result)}`);
     const out=JSON.parse(result.stdout);

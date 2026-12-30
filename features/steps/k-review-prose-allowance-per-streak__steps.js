@@ -79,8 +79,8 @@ function control(mode) {
     rq('', '', OPENING, 'prose'), rq(S, 'api_forced', REMINDER, [S]), rq('', '', UNREAD, ['read_file']), rq('', '', READ, 'prose'),
     rq(S, 'api_forced', REMINDER, ['list_files']), rq('', '', LIST, 'prose'), rq(S, 'api_forced', REMINDER, ['read_file']), rq('', '', READ, 'prose'),
   ];
-  const capHandoff = { Reason: 'no_tool_reminder_cap', Problems: [NONE], RejectedVerdict: 1, NoToolReminder: 3, ProseTurns: 4, ForcedRequests: 3, ForcedAnswered: 3, Route: 'openai-compatible', Model: 'scripted', ToolChoice: 'api_forced', ForcedRoute: '', ForcedModel: '' };
-  const capEvent = { reason: 'no_tool_reminder_cap', problems: [NONE], rejected_verdicts: 1, no_tool_reminders: 3, prose_turns: 4, forced_requests: 3, forced_answered_with_tool: 3, route: 'openai-compatible', model: 'scripted', tool_choice: 'api_forced' };
+  const capHandoff = { Reason: 'no_tool_reminder_cap', Problems: [NONE], RejectedVerdict: 1, NoToolReminder: 3, ProseTurns: 4, ForcedRequests: 3, ForcedAnswered: 3, Route: 'chatgpt', Model: 'scripted', ToolChoice: 'api_forced', ForcedRoute: '', ForcedModel: '' };
+  const capEvent = { reason: 'no_tool_reminder_cap', problems: [NONE], rejected_verdicts: 1, no_tool_reminders: 3, prose_turns: 4, forced_requests: 3, forced_answered_with_tool: 3, route: 'chatgpt', model: 'scripted', tool_choice: 'api_forced' };
   const resumeRequests = [
     rq('', '', OPENING, 'prose'), rq(S, 'api_forced', REMINDER, [S]), rq('', '', UNREAD, 'interrupted'), rq('', '', UNREAD, ['read_file']),
     rq('', '', READ, 'prose'), rq(S, 'api_forced', REMINDER, [S]),
@@ -181,7 +181,7 @@ function steps() {
     return { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra };
   }
 
-  // route: forced (openai-compatible/scripted) or text (anthropic/scripted-text). The doc string
+  // route: forced (chatgpt/scripted) or text (anthropic/scripted-text). The doc string
   // is a JSON list with one scripted answer per model request.
   Given(prefix + 'the scripted reviewer on the {string} route answers in order:', function (route, doc) {
     assert.ok(['forced', 'text'].includes(route), `the route ${route} is neither forced nor text`);

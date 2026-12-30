@@ -37,7 +37,6 @@ var _ = project.IntentDir
 var _ = project.LoadConfig
 var _ = project.ModelPath
 var _ *project.Role
-var _ = func(v *project.Role) any { return v.BaseURL }
 var _ = func(v *project.Role) any { return v.Effort }
 var _ = func(v *project.Role) any { return v.Model }
 var _ = func(v *project.Role) any { return v.Provider }
@@ -236,7 +235,7 @@ const uses = {
     git.TreeEntry.Path project.Acceptance.Run project.Check project.Check.Name project.Check.Run
     project.Config.Acceptance project.Config.Checks project.Config.Fix project.ConfigPath
     project.FeaturePath project.IntentDir project.LoadConfig project.ModelPath project.Role
-    project.Role.BaseURL project.Role.Effort project.Role.Model project.Role.Provider
+    project.Role.Effort project.Role.Model project.Role.Provider
     project.SourceMessage project.SourceRef project.ValidateSource route.StageReview
     route.StageReviewRetry route.StageReviewVerify
   `.split(/\s+/).filter(Boolean),

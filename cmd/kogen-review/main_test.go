@@ -304,9 +304,8 @@ type capturedRequest struct {
 }
 
 // reviewWithFakeProvider runs the command on a temporary Git checkout whose initial verification
-// passes, against a loopback server that records the first provider request and refuses it. The
-// flags are given the server's URL as the base URL of an openai-compatible provider. It returns
-// the recorded request.
+// passes, against a loopback server that records the first provider request and refuses it. It
+// returns the recorded request.
 func reviewWithFakeProvider(t *testing.T, flags func(baseURL string) []string, seam bool) capturedRequest {
 	t.Helper()
 	var mu sync.Mutex
@@ -395,17 +394,18 @@ func reviewWithFakeProvider(t *testing.T, flags func(baseURL string) []string, s
 }
 
 func TestSuppliedRoleFlagsReachTheProviderRequest(t *testing.T) {
-	got := reviewWithFakeProvider(t, func(baseURL string) []string {
-		return []string{"-provider", "openai-compatible", "-model", "supplied-model", "-effort", "high", "-base-url", baseURL}
-	}, false)
-	if got.path != "/v1/chat/completions" {
-		t.Errorf("route %q, want /v1/chat/completions under the supplied base URL", got.path)
+	got := reviewWithFakeProvider(t, func(string) []string {
+		return []string{"-provider", "chatgpt", "-model", "supplied-model", "-effort", "high"}
+	}, true)
+	if !strings.HasSuffix(got.path, "/responses") {
+		t.Errorf("route %q, want the chatgpt Responses route (ending /responses)", got.path)
 	}
 	if got.body["model"] != "supplied-model" {
 		t.Errorf("model %v, want supplied-model", got.body["model"])
 	}
-	if got.body["reasoning_effort"] != "high" {
-		t.Errorf("reasoning_effort %v, want high", got.body["reasoning_effort"])
+	reasoning, _ := got.body["reasoning"].(map[string]any)
+	if reasoning["effort"] != "high" {
+		t.Errorf("reasoning.effort %v, want high", got.body["reasoning"])
 	}
 }
 

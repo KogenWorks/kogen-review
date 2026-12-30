@@ -1,7 +1,7 @@
 // Steps for the kogen-review command (cmd/kogen-review, Intent k-review-cmd-entry): they build the
 // command from this checkout with go build, make a saved candidate in a temporary Git checkout (a
 // start commit holding the approved Intent's files, and the candidate commit on it), serve
-// scripted model answers from a loopback OpenAI-compatible fake and judge the command's exit
+// scripted model answers from a loopback fake and judge the command's exit
 // code, stdout, stderr, the requests the fake received and the command's effects.
 const { Given, When, Then, After } = require('@cucumber/cucumber');
 const assert = require('node:assert/strict');
@@ -49,7 +49,7 @@ function described(world) {
 }
 
 function request(world, n) {
-  assert.ok(world.requests, 'no fake model: use "a fake OpenAI-compatible model that answers in order:" first');
+  assert.ok(world.requests, 'no fake model: use "a fake loopback model that answers in order:" first');
   assert.ok(n >= 1 && n <= world.requests.length, `request ${n}: the fake model received ${world.requests.length} requests`);
   return world.requests[n - 1];
 }
@@ -102,7 +102,7 @@ Given('the saved candidate commit changes {string} to {string}', function (file,
 
 // The fake answers each POST with the next answer of the list (the last one again once the list
 // is spent): {"tool": name, "args": {...}} is one function call, {"text": "..."} a plain message.
-Given('a fake OpenAI-compatible model that answers in order:', async function (doc) {
+Given('a fake loopback model that answers in order:', async function (doc) {
   const answers = JSON.parse(doc);
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -127,13 +127,13 @@ Given('a fake OpenAI-compatible model that answers in order:', async function (d
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   this.server = server;
   this.requests = requests;
-  this.baseURL = `http://127.0.0.1:${server.address().port}/v1`;
+  this.providerURL = `http://127.0.0.1:${server.address().port}`;
 });
 
-// $CHECKOUT and $BASE_URL stand for the fixture's checkout and fake model.
+// $CHECKOUT stands for the fixture's checkout.
 When('kogen-review runs with the arguments {string}', { timeout: 120000 }, async function (line) {
   assert.ok(this.bin, 'the command is not built');
-  const values = { $CHECKOUT: this.checkout, $BASE_URL: this.baseURL };
+  const values = { $CHECKOUT: this.checkout };
   const args = line.split(/\s+/).filter(Boolean).map((a) => {
     if (!(a in values)) return a;
     assert.ok(values[a], `${a} has no value: set up the fixture it names first`);
@@ -141,8 +141,9 @@ When('kogen-review runs with the arguments {string}', { timeout: 120000 }, async
   });
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kogen-review-cwd-'));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kogen-review-home-'));
+  const extra = this.providerURL ? { HOME: home, KOGEN_PROVIDER_URL: this.providerURL } : { HOME: home };
   this.result = await new Promise((resolve) => {
-    const child = spawn(this.bin, args, { cwd, env: isolated({ HOME: home }) });
+    const child = spawn(this.bin, args, { cwd, env: isolated(extra) });
     let stdout = '';
     let stderr = '';
     let timedOut = false;

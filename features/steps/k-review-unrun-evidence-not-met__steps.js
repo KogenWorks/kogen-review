@@ -4,7 +4,7 @@
 // the parcel's receipt; its approved acceptance scenario "Replace a parcel and read its receipt"
 // is a real Cucumber scenario that Kogen's verification runs. A scripted reviewer then reviews
 // it in one of two ways: through the kogen-review command built from this checkout, with a
-// loopback OpenAI-compatible fake model, or through the review driver
+// loopback fake model, or through the review driver
 // (k-review-unrun-evidence-not-met__driver.js), a Go program built in a copy of this checkout
 // that calls review.Independent with a pass that records acceptance not_run, or with Kogen's
 // verification of the candidate and of the reviewer's edits. Either way the review gives one
@@ -306,11 +306,11 @@ esac
       });
     });
     await new Promise((resolve) => this.server.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${this.server.address().port}/v1`;
+    const url = `http://127.0.0.1:${this.server.address().port}`;
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'unrun-kogen-review-run-'));
-    const args = ['-root', this.fixture.root, '-start', this.fixture.start, '-slug', 'parcel', '-provider', 'openai-compatible', '-model', 'scripted', '-base-url', url];
+    const args = ['-root', this.fixture.root, '-start', this.fixture.start, '-slug', 'parcel', '-provider', 'chatgpt', '-model', 'scripted'];
     const r = await new Promise((resolve) => {
-      const child = spawn(command.bin, args, { cwd: work, env: isolated({ HOME: work }) });
+      const child = spawn(command.bin, args, { cwd: work, env: isolated({ HOME: work, KOGEN_PROVIDER_URL: url }) });
       let stdout = '';
       let stderr = '';
       const guard = setTimeout(() => child.kill('SIGKILL'), 240000);

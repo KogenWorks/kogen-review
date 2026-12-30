@@ -3,7 +3,7 @@
 // of this checkout. It makes a saved candidate in a temporary Git checkout (the start commit holds
 // total.sh, which prints 0, and the approved Intent "total"; the candidate changes total.sh to
 // print the total of its two arguments) and runs the native reviewer (review.Independent) on it
-// once with a scripted model on the role openai-compatible/scripted. The review is given a green
+// once with a scripted model on the role chatgpt/scripted. The review is given a green
 // pass of the candidate whose acceptance result is the one scenario "Print the total of two
 // numbers", passed. Env.Verify, the verification of the reviewer's edits, runs sh total.sh 2 3 in
 // the candidate: the pass is green, of the candidate's current tree, when it prints 5, and red
@@ -234,7 +234,7 @@ func drive() error {
 	}
 	in := review.Input{
 		Candidate: review.Candidate{Root: root, Repo: repo, Start: start, Tree: tree},
-		Intent:    review.Intent{Slug: "total", Text: intent, Approval: []byte(intent), Role: project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}},
+		Intent:    review.Intent{Slug: "total", Text: intent, Approval: []byte(intent), Role: project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}},
 		Evidence:  review.Evidence{Pass: verify.Pass{N: 1, Clean: true, Green: true, Tree: tree, Acceptance: acceptance, Model: verify.ModelNone}},
 		Tools: review.Tools{
 			Native: func(enabled []string) *tools.Tools { return &tools.Tools{Root: root, Session: s, Enabled: enabled} },

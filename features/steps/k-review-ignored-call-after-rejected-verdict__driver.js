@@ -4,7 +4,7 @@
 // app.txt and an approved feature; the candidate changes app.txt to "candidate\n", whose pinned
 // part is unread until a read_file output holding its text has reached the model, that is, is
 // followed by a later model item) and runs the native reviewer (review.Independent) on it with a
-// scripted model on the role openai-compatible/scripted, then writes what the review observed as
+// scripted model on the role chatgpt/scripted, then writes what the review observed as
 // one JSON object.
 //
 // Its environment: REJECTED_ANSWERS (a JSON file: one scripted answer per model request, in
@@ -155,7 +155,7 @@ func drive() error {
 	if err := json.Unmarshal(raw, &answers); err != nil {
 		return fmt.Errorf("the scripted answers are not a JSON list of objects: %v", err)
 	}
-	role := project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}
+	role := project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}
 	// The saved candidate: the start commit holds app.txt and the approved feature; the
 	// candidate, the checkout's files, changes app.txt.
 	root, err := os.MkdirTemp("", "rejected-candidate-")

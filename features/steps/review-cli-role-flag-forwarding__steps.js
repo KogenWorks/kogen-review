@@ -29,11 +29,10 @@ function replaceOnce(src, from, to) {
 }
 
 const MUTANTS = {
-  'ignores the supplied effort': s => replaceOnce(s, 'Effort: *effort,', 'Effort: "medium" + (*effort)[:0],'),
-  'ignores the supplied base URL': s => replaceOnce(s, 'BaseURL: *baseURL}', 'BaseURL: (*baseURL)[:0]}'),
+  'ignores the supplied effort': s => replaceOnce(s, 'Effort: *effort', 'Effort: "medium" + (*effort)[:0]'),
   'ignores the supplied provider': s => replaceOnce(s, 'Provider: *prov,', 'Provider: "chatgpt" + (*prov)[:0],'),
   'swaps the supplied model and effort': s => replaceOnce(s, 'Model: *model, Effort: *effort', 'Model: *effort, Effort: *model'),
-  'defaults to another provider': s => replaceOnce(s, 'flags.String("provider", "chatgpt"', 'flags.String("provider", "supergrok"'),
+  'defaults to another provider': s => replaceOnce(s, 'flags.String("provider", "chatgpt"', 'flags.String("provider", "anthropic"'),
   'defaults to another effort': s => replaceOnce(s, 'flags.String("effort", "medium"', 'flags.String("effort", "high"'),
   'defaults to an empty effort': s => replaceOnce(s, 'flags.String("effort", "medium"', 'flags.String("effort", ""'),
 };
@@ -72,7 +71,7 @@ Then(prefix + 'the Go tests of the kogen-review command pass', function () {
 });
 
 Then(prefix + 'the tests reject a review that ignores or swaps a supplied role option', {timeout: 120000}, function () {
-  rejects(['ignores the supplied effort', 'ignores the supplied base URL', 'ignores the supplied provider', 'swaps the supplied model and effort']);
+  rejects(['ignores the supplied effort', 'ignores the supplied provider', 'swaps the supplied model and effort']);
 });
 
 Then(prefix + 'the tests reject a review that changes a documented default', {timeout: 120000}, function () {

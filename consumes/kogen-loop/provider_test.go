@@ -54,10 +54,6 @@ func TestRespondRefusesBeforeAnyTransport(t *testing.T) {
 	// An unknown provider is refused by name.
 	_, se = respond(t, provider.Request{Role: provider.Role{Provider: "nosuch", Model: "m"}, Input: user("review")})
 	eq(t, "provider.Client.Respond: an unknown provider", stop(se), "provider/refused unknown provider nosuch exit 4")
-
-	// openai-compatible has no default host.
-	_, se = respond(t, provider.Request{Role: provider.Role{Provider: "openai-compatible", Model: "m"}, Input: user("review")})
-	eq(t, "provider.Client.Respond: openai-compatible without a base URL", stop(se), "provider/refused openai-compatible needs base_url in .kogen/project.yaml exit 4")
 }
 
 func TestRequestRoleRoutesTheRequest(t *testing.T) {
@@ -126,9 +122,7 @@ func TestSupportsToolChoice(t *testing.T) {
 	}{
 		{provider.Role{}, false},
 		{provider.Role{Provider: "chatgpt", Model: "gpt-5", Effort: "medium"}, true},
-		{provider.Role{Provider: "supergrok", Model: "grok-4.7"}, true},
 		{provider.Role{Provider: "opencode-go", Model: "kimi-k3"}, true},
-		{provider.Role{Provider: "openai-compatible", Model: "m", BaseURL: "http://127.0.0.1:1"}, true},
 		{provider.Role{Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"}, false},
 		{provider.Role{Provider: "anthropic", Model: "claude-sonnet-5-5"}, false},
 		{provider.Role{Provider: "nosuch", Model: "m"}, false},

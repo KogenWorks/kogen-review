@@ -263,7 +263,7 @@ func makeAccountInput(t *testing.T, root, start string, repo *gitpkg.Repo, num i
 			Slug:     slug,
 			Text:     intentText,
 			Approval: []byte(intentText),
-			Role:     project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"},
+			Role:     project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"},
 		},
 		Evidence: Evidence{Pass: verify.Pass{N: 1, Clean: true, Green: true, Tree: tree, Model: verify.ModelNone}},
 		Tools: Tools{

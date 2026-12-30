@@ -31,10 +31,10 @@ A developer entry point, not part of Kogen's CLI: it runs the native reviewer (`
 
 ```sh
 go build ./cmd/kogen-review
-kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL] [-base-url URL]
+kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL]
 ```
 
-`-start` is the commit the candidate was built on, `-slug` the Intent whose `.kogen/intents/SLUG/intent.md` and `acceptance.feature` are read from the checkout (`-root`, default `.`), and `-provider` (default `chatgpt`), `-model`, `-effort` (default `medium`) and `-base-url` the reviewer's role. The checkout's `.kogen/project.yaml`, when present, supplies the configured commands the review's material states. Each invocation verifies the current candidate with the configured verification commands before review; the run folder retains `initial-verification.json`.
+`-start` is the commit the candidate was built on, `-slug` the Intent whose `.kogen/intents/SLUG/intent.md` and `acceptance.feature` are read from the checkout (`-root`, default `.`), and `-provider` (default `chatgpt`), `-model` and `-effort` (default `medium`) the reviewer's role. The checkout's `.kogen/project.yaml`, when present, supplies the configured commands the review's material states. Each invocation verifies the current candidate with the configured verification commands before review; the run folder retains `initial-verification.json`.
 
 Stdout is exactly one JSON line with the keys `verdict`, `findings`, `tree`, `repairs`, `run` (the run folder, kept) and `error` (the stop `{class, reason, detail, lines}` or `null`) `invalid` (`{reason, problems}` or `null`), and `submitted` (the submitted `{verdict, findings, tree}`, or `null` if none). On a verification stop, `findings` and `tree` retain the submitted evidence; a submitted `approve` is not command approval of an unverified tree. The verdict is `approve` (exit 0), `changes` (a blocking review, exit 1), `invalid` (no valid verdict, exit 1) or `error` (any other stop, exit 1 unless the stop has its own). A usage error or an input that cannot be used (no Intent or acceptance feature, an invalid `project.yaml`, a `-start` that is not a commit) prints one line on stderr, nothing on stdout, and exits 2 before any review. Progress goes to stderr.
 

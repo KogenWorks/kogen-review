@@ -225,7 +225,7 @@ func drive() error {
 	in := review.Input{
 		Candidate: review.Candidate{Root: root, Repo: repo, Start: commit, Tree: pass.Tree},
 		Intent: review.Intent{Slug: slug, Text: string(text), Approval: text,
-			Role: project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}},
+			Role: project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}},
 		Evidence: review.Evidence{Pass: pass, Commands: review.Commands{Fix: cfg.Fix, Checks: cfg.Checks, Acceptance: cfg.Acceptance.Run}},
 		Tools: review.Tools{
 			Native: func(enabled []string) *tools.Tools { return &tools.Tools{Root: root, Session: s, Enabled: enabled} },

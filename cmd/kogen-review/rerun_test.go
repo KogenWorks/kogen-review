@@ -77,6 +77,7 @@ func runWithCountingProvider(t *testing.T, root, start string) (int, result, int
 	if err := os.WriteFile(filepath.Join(creds, "chatgpt.json"), login, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("KOGEN_PROVIDER_URL", srv.URL)
 	t.Setenv("TMPDIR", t.TempDir())
 
 	var out, stderr bytes.Buffer
@@ -84,9 +85,8 @@ func runWithCountingProvider(t *testing.T, root, start string) (int, result, int
 		"-root", root,
 		"-start", start,
 		"-slug", "tiny",
-		"-provider", "openai-compatible",
+		"-provider", "chatgpt",
 		"-model", "test-model",
-		"-base-url", srv.URL + "/v1",
 	}, &out, &stderr)
 	var res result
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {

@@ -62,7 +62,7 @@ func TestAcceptanceRegenerationApproval(t *testing.T) {
 	}
 	in := Input{
 		Candidate: Candidate{Root: r.root, Repo: repo, Start: start, Tree: tree},
-		Intent:    Intent{Slug: "test", Text: "intent", Role: project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}},
+		Intent:    Intent{Slug: "test", Text: "intent", Role: project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}},
 		Evidence:  evidence,
 		Tools: Tools{
 			Native: func(enabled []string) *tools.Tools { return &tools.Tools{Root: r.root, Session: s, Enabled: enabled} },

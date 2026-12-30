@@ -3,7 +3,7 @@
 // this checkout. It makes a saved candidate in a temporary Git checkout (the start commit holds
 // total.sh, which prints 0, and the approved Intent "total"; the candidate changes total.sh to
 // print the total of its two arguments), runs the native reviewer (review.Independent) on it once
-// with a scripted model on the role openai-compatible/scripted, given a green pass of the
+// with a scripted model on the role chatgpt/scripted, given a green pass of the
 // candidate, and writes what the review observed as one JSON object.
 //
 // Its environment: IDENTITY_ANSWERS (a JSON file: one list of tool calls {name, args} per model
@@ -187,7 +187,7 @@ func drive() error {
 	e := &env{dir: dir, answers: answers, last: []any{}}
 	in := review.Input{
 		Candidate: review.Candidate{Root: root, Repo: repo, Start: start, Tree: tree},
-		Intent:    review.Intent{Slug: "total", Text: intent, Approval: []byte(intent), Role: project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}},
+		Intent:    review.Intent{Slug: "total", Text: intent, Approval: []byte(intent), Role: project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}},
 		Evidence:  review.Evidence{Pass: verify.Pass{N: 1, Clean: true, Green: true, Tree: tree, Model: verify.ModelNone}},
 		Tools: review.Tools{
 			Native: func(enabled []string) *tools.Tools { return &tools.Tools{Root: root, Session: s, Enabled: enabled} },

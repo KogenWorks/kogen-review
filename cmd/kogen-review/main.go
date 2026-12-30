@@ -3,7 +3,7 @@
 // Intent of that checkout, and the command prints the result as one JSON line on stdout with an
 // exit code.
 //
-//	kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL] [-base-url URL]
+//	kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL]
 package main
 
 import (
@@ -30,7 +30,7 @@ import (
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
-const usage = "usage: kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL] [-base-url URL]"
+const usage = "usage: kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL]"
 
 func main() {
 	sys.MaybeSupervise(os.Args[1:])
@@ -79,7 +79,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	prov := flags.String("provider", "chatgpt", "the reviewer's provider")
 	model := flags.String("model", "", "the reviewer's model")
 	effort := flags.String("effort", "medium", "the reviewer's reasoning effort")
-	baseURL := flags.String("base-url", "", "the base URL of an openai-compatible provider")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -283,7 +282,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	in := review.Input{
 		Candidate: review.Candidate{Root: abs, Repo: repo, Start: commit, Tree: tree},
 		Intent: review.Intent{Slug: *slug, Text: string(text), Approval: text,
-			Role: project.Role{Provider: *prov, Model: *model, Effort: *effort, BaseURL: *baseURL}},
+			Role: project.Role{Provider: *prov, Model: *model, Effort: *effort}},
 		Evidence: review.Evidence{Pass: pass, Commands: commands},
 		Tools: review.Tools{
 			Native: func(enabled []string) *tools.Tools { return &tools.Tools{Root: abs, Session: s, Enabled: enabled} },

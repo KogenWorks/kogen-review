@@ -6,7 +6,7 @@
 // (review.Independent) on it with a scripted model, then writes what the review observed as one
 // JSON object.
 //
-// Its environment: PROSE_ROUTE (forced: the role openai-compatible/scripted, whose route
+// Its environment: PROSE_ROUTE (forced: the role chatgpt/scripted, whose route
 // supports forced tool choice; text: the role anthropic/scripted-text, whose route does not),
 // PROSE_ANSWERS (a JSON file: one scripted answer per model request, in order: {"prose": text},
 // {"calls": [{name, args}]} or {"interrupt": true}, which fails the request; the driver then
@@ -191,7 +191,7 @@ func drive() error {
 	if err := json.Unmarshal(raw, &answers); err != nil {
 		return fmt.Errorf("the scripted answers are not a JSON list of objects: %v", err)
 	}
-	role := project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}
+	role := project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}
 	switch os.Getenv("PROSE_ROUTE") {
 	case "forced":
 	case "text":

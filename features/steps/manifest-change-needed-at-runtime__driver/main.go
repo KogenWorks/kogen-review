@@ -148,7 +148,7 @@ func drive() error {
 			Slug:     "fixture",
 			Text:     string(text),
 			Approval: text,
-			Role:     project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"},
+			Role:     project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"},
 		},
 		Evidence: review.Evidence{Pass: verify.Pass{N: 1, Clean: true, Green: true, Tree: tree, Model: verify.ModelNone}},
 		Tools: review.Tools{

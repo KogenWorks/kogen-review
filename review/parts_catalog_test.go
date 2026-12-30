@@ -277,7 +277,7 @@ func wideReviewWith(t *testing.T, r *edgeRepo, start string, x *wideExec) (*wide
 	e := &wideEnv{repo: repo, start: start}
 	in := Input{
 		Candidate: Candidate{Root: r.root, Repo: repo, Start: start, Tree: tree},
-		Intent:    Intent{Slug: "test", Text: "intent", Role: project.Role{Provider: "openai-compatible", Model: "scripted", Effort: "medium"}},
+		Intent:    Intent{Slug: "test", Text: "intent", Role: project.Role{Provider: "chatgpt", Model: "scripted", Effort: "medium"}},
 		Evidence: Evidence{
 			Pass: verify.Pass{N: 1, Clean: true, Green: true, Tree: tree, Model: verify.ModelNone},
 			Commands: Commands{Fix: []string{

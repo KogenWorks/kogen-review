@@ -55,7 +55,6 @@ The uses were derived with a go/types listing: every identifier in the non-test 
 | `project.LoadConfig` | `api_test.go`, `TestLoadConfigReadsTheCommands`, `TestLoadConfigWithoutAcceptanceHasNone`, `TestLoadConfigRefusals` |
 | `project.ModelPath` | `api_test.go`, `TestProjectPaths` |
 | `project.Role` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
-| `project.Role.BaseURL` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
 | `project.Role.Effort` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
 | `project.Role.Model` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
 | `project.Role.Provider` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |

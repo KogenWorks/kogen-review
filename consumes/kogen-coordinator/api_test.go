@@ -41,7 +41,7 @@ var (
 	// The configuration fields cmd/kogen-review/main.go reads.
 	_ = project.Config{Fix: []string{}, Checks: []project.Check{}, Acceptance: &project.Acceptance{Run: ""}}
 	_ = project.Check{Name: "", Run: ""}
-	_ = project.Role{Provider: "", Model: "", Effort: "", BaseURL: ""}
+	_ = project.Role{Provider: "", Model: "", Effort: ""}
 
 	// review/external.go, review/independent.go: the checkpoint stages.
 	_ string = route.StageReview

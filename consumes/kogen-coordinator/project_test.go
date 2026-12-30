@@ -133,15 +133,11 @@ func TestRoleKeepsTheCheckpointBytes(t *testing.T) {
 	b, err := json.Marshal(project.Role{Provider: "chatgpt", Model: "m", Effort: "medium"})
 	eq(t, "project.Role", err, nil)
 	eq(t, "project.Role.Provider", string(b), `{"Provider":"chatgpt","Model":"m","Effort":"medium"}`)
-	b, err = json.Marshal(project.Role{Provider: "openai-compatible", Model: "m2", Effort: "high", BaseURL: "http://127.0.0.1:1/v1"})
-	eq(t, "project.Role.BaseURL", err, nil)
-	eq(t, "project.Role.BaseURL", string(b), `{"Provider":"openai-compatible","Model":"m2","Effort":"high","BaseURL":"http://127.0.0.1:1/v1"}`)
 	var back project.Role
 	eq(t, "project.Role", json.Unmarshal(b, &back), nil)
-	eq(t, "project.Role.Provider", back.Provider, "openai-compatible")
-	eq(t, "project.Role.Model", back.Model, "m2")
-	eq(t, "project.Role.Effort", back.Effort, "high")
-	eq(t, "project.Role.BaseURL", back.BaseURL, "http://127.0.0.1:1/v1")
+	eq(t, "project.Role.Provider", back.Provider, "chatgpt")
+	eq(t, "project.Role.Model", back.Model, "m")
+	eq(t, "project.Role.Effort", back.Effort, "medium")
 	// The review role LoadConfig takes from the team models file has the model and the effort it names.
 	root := t.TempDir()
 	write(t, root, project.ConfigPath, configYAML, 0o644)
@@ -152,7 +148,6 @@ func TestRoleKeepsTheCheckpointBytes(t *testing.T) {
 	eq(t, "project.Role.Model", review.Model, "claude-opus-5-5")
 	eq(t, "project.Role.Effort", review.Effort, "high")
 	eq(t, "project.Role.Provider", review.Provider, "")
-	eq(t, "project.Role.BaseURL", review.BaseURL, "")
 }
 
 func TestSourceMessage(t *testing.T) {
