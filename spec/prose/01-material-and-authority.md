@@ -10,6 +10,9 @@
 - When `Candidate.AllowedProtected` is not empty, `Authority` lists each entry as `- <path>: <reason>` under `Allowed protected edits`, below the protected paths.
 - For an ordinary (non-request) Intent, `Authority` includes the Intent text, `acceptance.feature`, `README.md` read from start HEAD (or from the checkout when `README.md` is in `Candidate.Protected`), testing rules, protected paths, and configured commands.
 
+- For ordinary and request Intents alike, `Authority` includes the living spec of the candidate tree: every regular file directly in `spec/quint/` ending in `.qnt` and directly in `spec/features/` ending in `.feature`, each whole, under a heading naming its repository path, in path order, after `acceptance.feature`. A symlink or gitlink there is not followed, a repository without such files gets no such section, and a file that cannot be read from the tree returns an error from `MaterialOf`.
+- No model file of `.kogen/intents/<slug>/` or `.kogen/models/<slug>/` is read into `Authority`.
+
 ## Request Intents receive lean authority (`@MAT-2`)
 
 `review.IsRequestIntent` matches an Intent whose text contains the exact line `Model: not applicable — the request is the whole contract` before its first `## ` heading and contains a `## Request` section. For a request Intent:

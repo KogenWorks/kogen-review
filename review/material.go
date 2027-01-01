@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,7 +24,7 @@ import (
 // saved candidate (its checkout, Git repository, start commit and protection), the exact approved
 // Intent and the verification evidence (the green pass and the configured commands).
 //
-// The authority (the Intent, its feature and model, the README, the testing rules, the
+// The authority (the Intent, its feature, the living spec, the README, the testing rules, the
 // protection and the configured commands) is always delivered verbatim, and for a screen review
 // (design_reference.go) it says to run no simulator. The candidate's source
 // (the check results, the diff of existing and deleted paths against the start HEAD, with a hunk
@@ -291,14 +292,9 @@ func MaterialOf(in Input) (MaterialSet, error) {
 		}
 	}
 
-	modelText := ""
-	// Only an absent model file is no model section; a model that exists but cannot be read is
-	// named, with its path and the error, where its text would be.
-	modelPath := project.ModelPath(in.Intent.Slug)
-	if t, err := readFile(c.Root, modelPath); err == nil {
-		modelText = "\n# model.qnt\n\n" + string(t) + "\n"
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		modelText = "\n# model.qnt\n\n" + unreadableNotice(modelPath, err) + "\n"
+	livingSpec, err := livingSpecSections(repo, pass.Tree, treeEntries)
+	if err != nil {
+		return MaterialSet{}, err
 	}
 	requestIntent := IsRequestIntent(in.Intent.Text)
 	// A pure-removal Intent has no acceptance.feature. Only an absent file says so.
@@ -323,7 +319,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	if requestIntent {
 		authority = "# Intent\n\n" + in.Intent.Text + "\n" +
 			featureSection +
-			modelText + "\n" +
+			livingSpec + "\n" +
 			project.SourceMessage(in.Intent.Source) + "\n\n" +
 			"# Protected paths and configured commands\n\n" +
 			"The approved baseline cannot change: " + strings.Join(c.Protected, ", ") + ".\n" +
@@ -347,7 +343,7 @@ func MaterialOf(in Input) (MaterialSet, error) {
 		}
 		authority = "# Intent\n\n" + in.Intent.Text + "\n" +
 			featureSection +
-			modelText + "\n" +
+			livingSpec + "\n" +
 			"# Project instructions (README.md)\n\n" + readme + "\n\n" +
 			project.SourceMessage(in.Intent.Source) + "\n\n" +
 			"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
@@ -387,6 +383,34 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	source := layout.source()
 	set := MaterialSet{Authority: authority, Source: source, Files: catalog, Checks: results, Texts: texts, PartsSource: source, PartsTexts: texts, layout: layout}
 	return set, nil
+}
+
+func livingSpecSections(repo *git.Repo, tree string, entries []git.TreeEntry) (string, error) {
+	var sections strings.Builder
+	for _, e := range entries {
+		if !isLivingSpec(e) {
+			continue
+		}
+		content, err := repo.OK("show", tree+":"+e.Path)
+		if err != nil {
+			return "", err
+		}
+		sections.WriteString("\n# " + e.Path + "\n\n" + content + "\n")
+	}
+	return sections.String(), nil
+}
+
+func isLivingSpec(e git.TreeEntry) bool {
+	if e.Mode != "100644" && e.Mode != "100755" {
+		return false
+	}
+	switch path.Dir(e.Path) {
+	case "spec/quint":
+		return path.Ext(e.Path) == ".qnt"
+	case "spec/features":
+		return path.Ext(e.Path) == ".feature"
+	}
+	return false
 }
 
 // sharedTestSupportLine is the source line naming the changed shared test support paths (the

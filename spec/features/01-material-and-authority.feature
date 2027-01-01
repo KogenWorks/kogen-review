@@ -9,6 +9,7 @@ Feature: Review material and authority
     And the material source contains the diff of "app.txt" and "old.txt", the full text of "added.txt", a binary marker for "blob.bin", and the full diff of the allowed protected file
     And the material authority lists the allowed protected edit with its reason
     And the material authority contains start README and testing rules, and switches to checkout README when README is protected
+    And the material authority carries each living model and feature whole under its path and no committed Intent model
     And the catalog holds exactly the changed paths with their Git mode, object, size and SHA-256, and diffs and added texts are whole
 
   @MAT-2

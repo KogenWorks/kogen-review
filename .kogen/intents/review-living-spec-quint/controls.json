@@ -1,0 +1,61 @@
+{
+ "correct": {
+  "files": {
+   "review/material.go": {
+    "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -23,7 +23,7 @@\n // saved candidate (its checkout, Git repository, start commit and protection), the exact approved\n // Intent and the verification evidence (the green pass and the configured commands).\n //\n-// The authority (the Intent, its feature and model, the README, the testing rules, the\n+// The authority (the Intent, its feature, the living spec, the README, the testing rules, the\n // protection and the configured commands) is always delivered verbatim, and for a screen review\n // (design_reference.go) it says to run no simulator. The candidate's source\n // (the check results, the diff of existing and deleted paths against the start HEAD, with a hunk\n@@ -291,14 +291,16 @@\n \t\t}\n \t}\n \n-\tmodelText := \"\"\n-\t// Only an absent model file is no model section; a model that exists but cannot be read is\n-\t// named, with its path and the error, where its text would be.\n-\tmodelPath := project.ModelPath(in.Intent.Slug)\n-\tif t, err := readFile(c.Root, modelPath); err == nil {\n-\t\tmodelText = \"\\n# model.qnt\\n\\n\" + string(t) + \"\\n\"\n-\t} else if !errors.Is(err, fs.ErrNotExist) {\n-\t\tmodelText = \"\\n# model.qnt\\n\\n\" + unreadableNotice(modelPath, err) + \"\\n\"\n+\tspecText := \"\"\n+\tfor _, e := range treeEntries {\n+\t\tif !isLivingSpec(e) {\n+\t\t\tcontinue\n+\t\t}\n+\t\tcontent, err := repo.OK(\"show\", pass.Tree+\":\"+e.Path)\n+\t\tif err != nil {\n+\t\t\treturn MaterialSet{}, err\n+\t\t}\n+\t\tspecText += \"\\n# \" + e.Path + \"\\n\\n\" + content + \"\\n\"\n \t}\n \trequestIntent := IsRequestIntent(in.Intent.Text)\n \t// A pure-removal Intent has no acceptance.feature. Only an absent file says so.\n@@ -323,7 +325,7 @@\n \tif requestIntent {\n \t\tauthority = \"# Intent\\n\\n\" + in.Intent.Text + \"\\n\" +\n \t\t\tfeatureSection +\n-\t\t\tmodelText + \"\\n\" +\n+\t\t\tspecText + \"\\n\" +\n \t\t\tproject.SourceMessage(in.Intent.Source) + \"\\n\\n\" +\n \t\t\t\"# Protected paths and configured commands\\n\\n\" +\n \t\t\t\"The approved baseline cannot change: \" + strings.Join(c.Protected, \", \") + \".\\n\" +\n@@ -347,7 +349,7 @@\n \t\t}\n \t\tauthority = \"# Intent\\n\\n\" + in.Intent.Text + \"\\n\" +\n \t\t\tfeatureSection +\n-\t\t\tmodelText + \"\\n\" +\n+\t\t\tspecText + \"\\n\" +\n \t\t\t\"# Project instructions (README.md)\\n\\n\" + readme + \"\\n\\n\" +\n \t\t\tproject.SourceMessage(in.Intent.Source) + \"\\n\\n\" +\n \t\t\t\"# Testing rules (docs/testing-rules.md)\\n\\n\" + agent.Prompt(agent.TestingRules) + \"\\n\\n\" +\n@@ -389,6 +391,18 @@\n \treturn set, nil\n }\n \n+func isLivingSpec(e git.TreeEntry) bool {\n+\tif e.Mode != \"100644\" && e.Mode != \"100755\" {\n+\t\treturn false\n+\t}\n+\tfor _, pattern := range []string{\"spec/quint/*.qnt\", \"spec/features/*.feature\"} {\n+\t\tif ok, _ := filepath.Match(pattern, e.Path); ok {\n+\t\t\treturn true\n+\t\t}\n+\t}\n+\treturn false\n+}\n+\n // sharedTestSupportLine is the source line naming the changed shared test support paths (the\n // catalog entries with status changed that are not renames) followed by a blank line, or \"\" when\n // there is none.\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "reads the models but no features",
+   "scenario": "An ordinary review reads every living model and feature",
+   "step": "And review-living-spec-quint: the review materials contain \"Feature: living review\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -395,7 +395,7 @@\n \tif e.Mode != \"100644\" && e.Mode != \"100755\" {\n \t\treturn false\n \t}\n-\tfor _, pattern := range []string{\"spec/quint/*.qnt\", \"spec/features/*.feature\"} {\n+\tfor _, pattern := range []string{\"spec/quint/*.qnt\"} {\n \t\tif ok, _ := filepath.Match(pattern, e.Path); ok {\n \t\t\treturn true\n \t\t}\n"
+    }
+   }
+  },
+  {
+   "name": "keeps only the last living file",
+   "scenario": "An ordinary review reads every living model and feature",
+   "step": "Then review-living-spec-quint: the review materials contain \"module custody_living {}\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -300,7 +300,7 @@\n \t\tif err != nil {\n \t\t\treturn MaterialSet{}, err\n \t\t}\n-\t\tspecText += \"\\n# \" + e.Path + \"\\n\\n\" + content + \"\\n\"\n+\t\tspecText = \"\\n# \" + e.Path + \"\\n\\n\" + content + \"\\n\"\n \t}\n \trequestIntent := IsRequestIntent(in.Intent.Text)\n \t// A pure-removal Intent has no acceptance.feature. Only an absent file says so.\n"
+    }
+   }
+  },
+  {
+   "name": "reads other files beside the features",
+   "scenario": "An ordinary review reads every living model and feature",
+   "step": "And review-living-spec-quint: the review materials do not contain \"living step notes\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -395,7 +395,7 @@\n \tif e.Mode != \"100644\" && e.Mode != \"100755\" {\n \t\treturn false\n \t}\n-\tfor _, pattern := range []string{\"spec/quint/*.qnt\", \"spec/features/*.feature\"} {\n+\tfor _, pattern := range []string{\"spec/quint/*.qnt\", \"spec/features/*\"} {\n \t\tif ok, _ := filepath.Match(pattern, e.Path); ok {\n \t\t\treturn true\n \t\t}\n"
+    }
+   }
+  },
+  {
+   "name": "leaves request reviews without the living spec",
+   "scenario": "A request review reads the living models and features",
+   "step": "Then review-living-spec-quint: the review materials contain \"module custody_living {}\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -293,7 +293,7 @@\n \n \tspecText := \"\"\n \tfor _, e := range treeEntries {\n-\t\tif !isLivingSpec(e) {\n+\t\tif IsRequestIntent(in.Intent.Text) || !isLivingSpec(e) {\n \t\t\tcontinue\n \t\t}\n \t\tcontent, err := repo.OK(\"show\", pass.Tree+\":\"+e.Path)\n"
+    }
+   }
+  },
+  {
+   "name": "still reads the committed Intent model",
+   "scenario": "Committed model files stay out of the review materials",
+   "step": "Then review-living-spec-quint: the review materials do not contain \"module committed_intent_model {}\"",
+   "files": {
+    "review/material.go": {
+     "patch": "--- a/review/material.go\n+++ b/review/material.go\n@@ -302,6 +302,9 @@\n \t\t}\n \t\tspecText += \"\\n# \" + e.Path + \"\\n\\n\" + content + \"\\n\"\n \t}\n+\tif t, err := readFile(c.Root, project.ModelPath(in.Intent.Slug)); err == nil {\n+\t\tspecText += \"\\n# model.qnt\\n\\n\" + string(t) + \"\\n\"\n+\t}\n \trequestIntent := IsRequestIntent(in.Intent.Text)\n \t// A pure-removal Intent has no acceptance.feature. Only an absent file says so.\n \t// A request Intent omits the acceptance section when acceptance.feature is absent.\n"
+    }
+   }
+  }
+ ]
+}

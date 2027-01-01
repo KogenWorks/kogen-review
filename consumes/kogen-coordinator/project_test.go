@@ -15,20 +15,17 @@ import (
 func TestProjectPaths(t *testing.T) {
 	eq(t, "project.IntentDir", project.IntentDir("my-slug"), ".kogen/intents/my-slug")
 	eq(t, "project.FeaturePath", project.FeaturePath("my-slug"), ".kogen/intents/my-slug/acceptance.feature")
-	eq(t, "project.ModelPath", project.ModelPath("my-slug"), ".kogen/intents/my-slug/model.qnt")
 	eq(t, "project.ConfigPath", project.ConfigPath, ".kogen/project.yaml")
 
-	// cmd/kogen-review reads the Intent, its feature and the configuration under the root, and
-	// review/material.go the model: the paths are relative to the repository root.
+	// cmd/kogen-review reads the Intent, its feature and the configuration under the root:
+	// the paths are relative to the repository root.
 	root := t.TempDir()
 	write(t, root, project.IntentDir("s")+"/intent.md", "# S\n", 0o644)
 	write(t, root, project.FeaturePath("s"), "Feature: s\n", 0o644)
-	write(t, root, project.ModelPath("s"), "module s {}\n", 0o644)
 	write(t, root, project.ConfigPath, "version: 1\n", 0o644)
 	for item, c := range map[string][2]string{
 		"project.IntentDir":   {filepath.Join(project.IntentDir("s"), "intent.md"), "# S\n"},
 		"project.FeaturePath": {project.FeaturePath("s"), "Feature: s\n"},
-		"project.ModelPath":   {project.ModelPath("s"), "module s {}\n"},
 		"project.ConfigPath":  {project.ConfigPath, "version: 1\n"},
 	} {
 		b, err := os.ReadFile(filepath.Join(root, c[0]))

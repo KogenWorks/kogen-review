@@ -482,6 +482,11 @@ func makeBindings() []stepBinding {
 					m[2]:        "gone\n",
 					m[3]:        "check one\ncheck two\n",
 					"README.md": readme,
+
+					"spec/quint/custody.qnt":       "module custody_living {}\n",
+					"spec/features/review.feature": "Feature: living review\n",
+					".kogen/intents/ord/model.qnt": "module committed_intent_model {}\n",
+					".kogen/models/ord/model.qnt":  "module committed_cached_model {}\n",
 				}, nil, nil)
 			},
 		},
@@ -592,6 +597,20 @@ func makeBindings() []stepBinding {
 				}
 				if !strings.Contains(mProt.Authority, "Checkout README") {
 					t.Fatalf("protected README authority did not read checkout README:\n%s", mProt.Authority)
+				}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^the material authority carries each living model and feature whole under its path and no committed Intent model$`),
+			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
+				const want = "\n# spec/features/review.feature\n\nFeature: living review\n\n\n# spec/quint/custody.qnt\n\nmodule custody_living {}\n\n"
+				if !strings.Contains(w.mat.Authority, want) {
+					t.Fatalf("authority: got %q, want it to contain %q", w.mat.Authority, want)
+				}
+				for _, absent := range []string{"committed_intent_model", "committed_cached_model"} {
+					if strings.Contains(w.mat.Authority, absent) {
+						t.Fatalf("authority: got %q, want it without %q", w.mat.Authority, absent)
+					}
 				}
 			},
 		},

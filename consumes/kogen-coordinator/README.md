@@ -12,9 +12,9 @@ go test -race -count=1 ./consumes/kogen-coordinator/
 
 Each item is asserted so that changing what kogen-review relies on fails the suite. The suite is written only against kogen-coordinator's exported API.
 
-- Signatures, types, fields and constants (`api_test.go`, compile-time, with their types written out): `git.New`, the `git.Repo` methods `Resolve`, `Tree`, `Changed`, `Diff`, `OK`, `Show` and `TreeEntries`, `git.TreeEntry` and its `Mode`, `Object` and `Path`; `project.IntentDir`, `FeaturePath`, `ModelPath`, `ConfigPath`, `LoadConfig`, `SourceMessage`, `ValidateSource`, `SourceRef`, `Config` (`Fix`, `Checks`, `Acceptance`), `Check`, `Acceptance`, `Role`; and the three review stages of `route`.
+- Signatures, types, fields and constants (`api_test.go`, compile-time, with their types written out): `git.New`, the `git.Repo` methods `Resolve`, `Tree`, `Changed`, `Diff`, `OK`, `Show` and `TreeEntries`, `git.TreeEntry` and its `Mode`, `Object` and `Path`; `project.IntentDir`, `FeaturePath`, `ConfigPath`, `LoadConfig`, `SourceMessage`, `ValidateSource`, `SourceRef`, `Config` (`Fix`, `Checks`, `Acceptance`), `Check`, `Acceptance`, `Role`; and the three review stages of `route`.
 - `git.Repo` on a Git checkout made in `t.TempDir()` (`git_test.go`): `Resolve` of `<rev>^{commit}` to the commit id and the refusal of an unknown revision or an option; `Tree` is the candidate (tracked and untracked files not ignored, with content and mode, excluded paths left out, the user's index untouched); `Changed` lists the paths between two trees without rename detection, as plain `-z` names; `Diff` is the plain unified diff limited to literally taken paths, empty without paths; `OK("show", tree+":path")` returns the file's exact bytes; `Show` returns a revision's file or not found; `TreeEntries` lists every file with its mode, blob id and full path, and a gitlink as mode `160000` with its commit.
-- `project` (`project_test.go`): the Intent, feature, model and configuration paths; `LoadConfig` of a `.kogen/project.yaml` in `t.TempDir()` (the fixers, the checks in order with name and command, the acceptance command, a missing acceptance as nil) and its refusals' text (`environment/not_initialized`, `project_config_invalid` with its lines, `old_kogen_config`); `Role`'s checkpoint JSON bytes and fields, and the review role `LoadConfig` takes from a `.kogen/models.yaml` (the `.kogen/project.yaml` holds no `models` key); `SourceMessage`'s text, with and without a receipt; `ValidateSource` of nil, of a receipt with safe custody and of a receipt that is missing, changed, readable by others or in an open folder (the `candidate/source_provenance_changed` text).
+- `project` (`project_test.go`): the Intent, feature and configuration paths; `LoadConfig` of a `.kogen/project.yaml` in `t.TempDir()` (the fixers, the checks in order with name and command, the acceptance command, a missing acceptance as nil) and its refusals' text (`environment/not_initialized`, `project_config_invalid` with its lines, `old_kogen_config`); `Role`'s checkpoint JSON bytes and fields, and the review role `LoadConfig` takes from a `.kogen/models.yaml` (the `.kogen/project.yaml` holds no `models` key); `SourceMessage`'s text, with and without a receipt; `ValidateSource` of nil, of a receipt with safe custody and of a receipt that is missing, changed, readable by others or in an open folder (the `candidate/source_provenance_changed` text).
 - `route` (`route_test.go`): the exact stage strings `review`, `review_verify` and `review_retry_verify`.
 
 ## Isolation
@@ -23,7 +23,7 @@ Each item is asserted so that changing what kogen-review relies on fails the sui
 
 ## How coverage was checked
 
-The uses were derived with a go/types listing: every identifier in the non-test Go files of the packages of kogen-review outside `contract/`, `consumes/` and `features/` (`review`, `cmd/kogen-review`) that resolves (`Uses` or `Selections`) to an exported package-level object of a kogen-coordinator package, named `pkg.Name`, or to a method or field of one of its named types, named `pkg.Type.Member`. The same listing run over this suite's test files shows that its tests name every one of them, and the inventory below lists exactly those 36 uses and nothing else. Other exported identifiers (for example `Repo.Dir`, `Config.Models`) appear only to arrange or observe a use.
+The uses were derived with a go/types listing: every identifier in the non-test Go files of the packages of kogen-review outside `contract/`, `consumes/` and `features/` (`review`, `cmd/kogen-review`) that resolves (`Uses` or `Selections`) to an exported package-level object of a kogen-coordinator package, named `pkg.Name`, or to a method or field of one of its named types, named `pkg.Type.Member`. The same listing run over this suite's test files shows that its tests name every one of them, and the inventory below lists exactly those 35 uses and nothing else. Other exported identifiers (for example `Repo.Dir`, `Config.Models`) appear only to arrange or observe a use.
 
 ## Inventory
 
@@ -53,7 +53,6 @@ The uses were derived with a go/types listing: every identifier in the non-test 
 | `project.FeaturePath` | `api_test.go`, `TestProjectPaths` |
 | `project.IntentDir` | `api_test.go`, `TestProjectPaths` |
 | `project.LoadConfig` | `api_test.go`, `TestLoadConfigReadsTheCommands`, `TestLoadConfigWithoutAcceptanceHasNone`, `TestLoadConfigRefusals` |
-| `project.ModelPath` | `api_test.go`, `TestProjectPaths` |
 | `project.Role` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
 | `project.Role.Effort` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
 | `project.Role.Model` | `api_test.go`, `TestRoleKeepsTheCheckpointBytes` |
