@@ -39,4 +39,4 @@ When a diff hunk contains a line exceeding 4,096 bytes, `MaterialOf` replaces th
 
 ## Review knowledge delivery (`@MAT-7`)
 
-When `.kogen/local/knowledge/review.md` exists in the checkout, `Independent.Review` appends a user message beginning with `Knowledge for the Review phase` containing its text after the prepared opening material. When the file is absent, no such message is appended.
+When `.kogen/local/knowledge/review.md` exists in the checkout, `Independent.Review` adds a user message beginning with `Knowledge for the Review phase` containing its text directly after the first prepared message (the authority), before the per-round diagnostic and source messages, so that the opening shared by review rounds stays byte-stable. The external reviewer's stable brief likewise carries the authority, that knowledge and the task before the caller's diagnostic and staged plan context. When the file is absent, no such message is added.

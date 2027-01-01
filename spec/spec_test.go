@@ -966,12 +966,12 @@ func makeBindings() []stepBinding {
 				in1 := w.env.requests[0].Input
 				in2 := w.env2.requests[0].Input
 				if len(in1) != len(in2)+1 {
-					t.Fatalf("expected one appended knowledge message: len1=%d len2=%d", len(in1), len(in2))
+					t.Fatalf("knowledge messages: got len %d, want %d", len(in1), len(in2)+1)
 				}
-				last, _ := in1[len(in1)-1].(map[string]any)
-				content, _ := last["content"].(string)
-				if last["role"] != "user" || !strings.HasPrefix(content, "Knowledge for the Review phase") || !strings.Contains(content, "Keep API stable.") {
-					t.Fatalf("review with knowledge missing appended user message: %+v", last)
+				knowledge, _ := in1[1].(map[string]any)
+				content, _ := knowledge["content"].(string)
+				if knowledge["role"] != "user" || !strings.HasPrefix(content, "Knowledge for the Review phase") || !strings.Contains(content, "Keep API stable.") {
+					t.Fatalf("message after the authority: got %+v, want the user knowledge message", knowledge)
 				}
 				if strings.Contains(mustJSON(t, in2), "Knowledge for the Review phase") {
 					t.Fatalf("review without knowledge unexpectedly included message")

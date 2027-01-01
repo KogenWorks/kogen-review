@@ -352,16 +352,20 @@ func (Independent) Review(ctx context.Context, in Input, env Env) (res Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	if len(messages) > 0 {
-		input = slices.Clone(input)
-		for _, text := range messages {
-			input = append(input, map[string]any{"role": "user", "content": text})
-		}
-	}
+	input = afterAuthority(input, messages)
 	base := pass
 	r.pass, r.base, r.tools, r.nativeTools = pass, &base, tools, nativeTools
 	r.sess = Session{Role: role, Input: input, Usage: core.ZeroTokens(), Seen: pass.Tree, GreenTree: pass.Tree}
 	return r.loop(ctx, nil, "")
+}
+
+func afterAuthority(opening []any, stableTexts []string) []any {
+	messages := make([]any, len(stableTexts))
+	for i, text := range stableTexts {
+		messages[i] = map[string]any{"role": "user", "content": text}
+	}
+	at := min(1, len(opening))
+	return slices.Concat(opening[:at], messages, opening[at:])
 }
 
 // Resume continues a saved review (LOOP-10): a request that was interrupted is sent again

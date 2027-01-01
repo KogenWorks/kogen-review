@@ -148,23 +148,24 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 		v.defects = append(v.defects, r.sess.Blockers...)
 		return res, err
 	}
-	// The caller's diagnostic data and the staged plan context follow the authority, exactly as
-	// the native reviewer receives them; never the builder's replay, progress or reasoning.
+	// The caller's diagnostic data and the staged plan context can differ between rounds, so they
+	// follow the authority, knowledge and task; never the builder's replay, progress or reasoning.
+	task, partsTask := reviewDiffFirstTask, reviewDiffFirstPartsTask
+	if in.FullContext {
+		task, partsTask = reviewTask, reviewPartsTask
+	}
 	authority := m.Authority
-	for _, item := range in.Evidence.Diagnostic {
-		authority += "\n" + core.DiagnosticText(item) + "\n"
-	}
-	if nav := in.Intent.Plan; nav != "" {
-		authority += "\nStaged plan context for this independent review." + nav + "\n"
-	}
 	for _, text := range messages {
 		authority += "\n" + text + "\n"
 	}
-	task := reviewDiffFirstTask
-	if in.FullContext {
-		task = reviewTask
+	var roundContext string
+	for _, item := range in.Evidence.Diagnostic {
+		roundContext += "\n" + core.DiagnosticText(item) + "\n"
 	}
-	stable := authority + "\n" + task
+	if nav := in.Intent.Plan; nav != "" {
+		roundContext += "\nStaged plan context for this independent review." + nav + "\n"
+	}
+	stable := authority + "\n" + task + roundContext
 	dir := filepath.Join(in.Run.Dir, "executor-review")
 
 	lean := IsRequestIntent(in.Intent.Text)
@@ -172,7 +173,7 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	// fits is the review in one session, a larger one is reviewed in ordered parts.
 	whole := reviewMeasure(x.exec, executor.Brief{Stable: stable, Dynamic: m.Source, Lean: lean})
 	if whole > x.promptLimit() {
-		return x.reviewInParts(ctx, v, role, pass, m, authority, whole, dir, lean)
+		return x.reviewInParts(ctx, v, role, pass, m, authority+"\n"+partsTask+roundContext, whole, dir, lean)
 	}
 	env.Progress(fmt.Sprintf("kogen: reviewing (review %d)", in.Number))
 	ev, err := writeReviewMaterial(dir, in.Number, pass.Tree, stable, m.Source, m.Files)
@@ -203,13 +204,8 @@ func reviewStop(detail string) *sys.Error {
 // reviewInParts reviews a source whose complete prompt does not fit one session: the exact
 // source is cut into ordered parts, each with its own fresh session whose complete prompt fits.
 // Mandatory material that leaves no room for source stops before anything is sent.
-func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, authority string, whole int, dir string, lean bool) (Result, error) {
+func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, stable string, whole int, dir string, lean bool) (Result, error) {
 	in, env := v.in, v.env
-	task := reviewDiffFirstPartsTask
-	if in.FullContext {
-		task = reviewPartsTask
-	}
-	stable := authority + "\n" + task
 	// A large generated file is checked against its regenerating command before anything is
 	// written or sent: a different output is a blocking finding.
 	generated, err := generatedCandidates(in, pass.Tree, m)
