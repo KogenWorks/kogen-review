@@ -464,12 +464,11 @@ var (
 )
 
 func committedIntentFindings(files []map[string]any, slug string) []map[string]any {
-	ownPackage := ".kogen/intents/" + slug + "/"
 	var findings []map[string]any
 	for _, f := range files {
 		path, _ := f["path"].(string)
 		status, _ := f["status"].(string)
-		if (status != "added" && status != "changed") || !strings.HasPrefix(path, ".kogen/intents/") || strings.HasPrefix(path, ownPackage) {
+		if (status != "added" && status != "changed") || !strings.HasPrefix(path, ".kogen/intents/") {
 			continue
 		}
 		findings = append(findings, map[string]any{
