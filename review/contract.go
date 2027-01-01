@@ -53,7 +53,8 @@ type Input struct {
 	// Attempt is what the candidate's attempt used before this review, the builder's requests,
 	// tokens and wall time, as the caller counts them. Its zero value (nil counts) means the
 	// caller gave none.
-	Attempt Spend
+	Attempt     Spend
+	FullContext bool
 }
 
 // Candidate is the saved candidate a review judges: the checkout holding it and that checkout's

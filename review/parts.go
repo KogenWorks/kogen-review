@@ -32,6 +32,14 @@ const reviewPartsTask = "# Review task\n\n" +
 	"The candidate's source does not fit one review prompt, so it is reviewed in ordered parts, each by its own independent session. This message carries the complete authority and one part: the check results, every changed path and one consecutive piece of the exact review source, nothing clipped; the other pieces go to the other parts' sessions. The review source carries the diff of every changed or deleted path and the full text of every added file; a changed file's full text is not repeated there: read it in the checkout. Review against the approved Intent with this part as your focus and read any checkout file you need. Reviewers of earlier parts may have made verified repairs, so the checkout holds the current candidate.\n" +
 	reviewTaskTail
 
+const reviewDiffFirstTask = "# Review task\n\n" +
+	"Review the candidate above against the approved Intent. The complete authority, the check results, the diff of changed and deleted files and summaries of added files (mode, size and line count; read full contents in the checkout when needed) are included in this message; they are Kogen's exact data for this candidate.\n" +
+	reviewTaskTail
+
+const reviewDiffFirstPartsTask = "# Review task\n\n" +
+	"The candidate's source does not fit one review prompt, so it is reviewed in ordered parts, each by its own independent session. This message carries the complete authority and one part: the check results, every changed path and one consecutive piece of the exact review source, nothing clipped; the other pieces go to the other parts' sessions. The review source carries the diff of every changed or deleted path and summaries of added files; full file contents are not repeated there: read them in the checkout when needed. Review against the approved Intent with this part as your focus and read any checkout file you need. Reviewers of earlier parts may have made verified repairs, so the checkout holds the current candidate.\n" +
+	reviewTaskTail
+
 const reviewTaskTail = "Repair concrete defects within the approved Intent with your tools; protected paths cannot be edited. Maintenance preferences are non-blocking notes.\n" +
 	StaleRedundantRule + "\n" +
 	ProtectedEditsRule + "\n" +

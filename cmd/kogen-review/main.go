@@ -30,7 +30,7 @@ import (
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
-const usage = "usage: kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL]"
+const usage = "usage: kogen-review -start REV -slug SLUG -model NAME [-root DIR] [-provider NAME] [-effort LEVEL] [-full-context]"
 
 func main() {
 	sys.MaybeSupervise(os.Args[1:])
@@ -78,6 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	prov := flags.String("provider", "chatgpt", "the reviewer's provider")
 	model := flags.String("model", "", "the reviewer's model")
 	effort := flags.String("effort", "medium", "the reviewer's reasoning effort")
+	fullContext := flags.Bool("full-context", false, "embed full contents of added files instead of diff-first summaries")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -269,8 +270,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			},
 			Home: s.Getenv("HOME"),
 		},
-		Number: 1,
-		Run:    review.Run{ID: "kogen-review", Dir: dir},
+		Number:      1,
+		Run:         review.Run{ID: "kogen-review", Dir: dir},
+		FullContext: *fullContext,
 	}
 	res, err := review.Independent{}.Review(s.Context(), in, e)
 	out, code := report(res, err)

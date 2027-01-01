@@ -104,7 +104,8 @@ type partsLayout struct {
 	// mid is what follows the diff text, through the intro of the added-files section.
 	mid string
 	// entries is one entry per catalog entry (Files), in catalog order.
-	entries []string
+	entries      []string
+	textsHeading string
 }
 
 // diffBlock is the diff of one path: file is its index in the catalog.
@@ -280,12 +281,20 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			if wasThere {
 				parts = append(parts, heading+" (changed; hunks in diff)")
 			} else {
-				rendered := heading + "\n" + content
-				if content != "" && !strings.HasSuffix(content, "\n") {
-					rendered += "\n\\ No newline at end of file"
-				}
-				parts = append(parts, rendered)
 				texts = append(texts, MaterialFileText{Path: p, Heading: heading + "\n", Content: content})
+				if in.FullContext {
+					rendered := heading + "\n" + content
+					if content != "" && !strings.HasSuffix(content, "\n") {
+						rendered += "\n\\ No newline at end of file"
+					}
+					parts = append(parts, rendered)
+				} else {
+					lineCount := strings.Count(content, "\n")
+					if content != "" && !strings.HasSuffix(content, "\n") {
+						lineCount++
+					}
+					parts = append(parts, fmt.Sprintf("%s (%dB, %dL; read in checkout)", heading, len(content), lineCount))
+				}
 			}
 		default:
 			parts = append(parts, heading+" (binary)")
@@ -370,12 +379,18 @@ func MaterialOf(in Input) (MaterialSet, error) {
 	if err != nil {
 		return MaterialSet{}, err
 	}
+	heading := diffFirstHeading
+	intro := "Read added files in checkout.\n\n"
+	if in.FullContext {
+		heading = partsHeading
+		intro = "Added files appear here with their mode; changed files have hunks in the diff.\n\n"
+	}
 	layout := partsLayout{
 		head: strings.ToValidUTF8("# Check results of the final pass\n\n"+results+"\n\n"+sharedLine+
 			"# Diff of existing/deleted paths against start HEAD "+short(c.Start)+"\n\n", "�"),
-		blocks: blocks,
-		mid: "\n" + partsHeading + "\n\n" +
-			"Added files appear here with their mode; changed files have hunks in the diff.\n\n",
+		blocks:       blocks,
+		mid:          "\n" + heading + "\n\n" + intro,
+		textsHeading: heading,
 	}
 	for _, e := range parts {
 		layout.entries = append(layout.entries, strings.ToValidUTF8(e, "�"))
@@ -728,26 +743,33 @@ func materialManifestAt(repo *git.Repo, start, tree string, catalog []map[string
 		manifest[i]["hunks"] = hunks
 	}
 	cursor = strings.Index(source, textsHeading)
-	for _, t := range texts {
-		at := strings.Index(source[cursor:], t.Heading+t.Content)
-		if at < 0 || t.Content == "" {
-			continue
+	if cursor >= 0 {
+		for _, t := range texts {
+			at := strings.Index(source[cursor:], t.Heading+t.Content)
+			if at < 0 || t.Content == "" {
+				continue
+			}
+			start := cursor + at + len(t.Heading)
+			segments = append(segments, MaterialSegment{Path: t.Path, Kind: "file", Start: start, End: start + len(t.Content)})
+			cursor = start + len(t.Content)
 		}
-		start := cursor + at + len(t.Heading)
-		segments = append(segments, MaterialSegment{Path: t.Path, Kind: "file", Start: start, End: start + len(t.Content)})
-		cursor = start + len(t.Content)
 	}
 	return manifest, segments, ranges, nil
 }
 
 // partsHeading is the heading of the third section of the parts source.
 const partsHeading = "# Full text of every added file"
+const diffFirstHeading = "# Added files"
 
 // materialBlocks locates each changed path's material in the parts source: its block in the diff
 // (from its `diff --git` line, or the notice before it, to the next block or the end of the diff) and its `--- <path>`
 // heading with its full text (to the next heading or the end), in source order.
 func materialBlocks(c Candidate, tree string, m MaterialSet) ([]MaterialSegment, error) {
-	_, segments, _, err := materialManifestAt(c.Repo, c.Start, tree, m.Files, m.PartsTexts, m.PartsSource, partsHeading)
+	sectionHeading := m.layout.textsHeading
+	if sectionHeading == "" {
+		sectionHeading = diffFirstHeading
+	}
+	_, segments, _, err := materialManifestAt(c.Repo, c.Start, tree, m.Files, m.PartsTexts, m.PartsSource, sectionHeading)
 	if err != nil {
 		return nil, err
 	}

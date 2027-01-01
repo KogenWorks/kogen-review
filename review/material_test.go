@@ -59,20 +59,34 @@ func TestMaterialRenameCopyAndHunkLocations(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, marker := range []string{"old marker", "new marker", "copy marker", "before", "after", "added marker"} {
+	for _, marker := range []string{"old marker", "new marker", "before", "after"} {
 		if n := strings.Count(m.Source, marker); n != 1 {
 			t.Errorf("%s occurs %d times", marker, n)
 		}
 	}
-	for _, want := range []string{"rename from old", "rename to new", "copy-dest (added; mode 100644) (from copy-origin)"} {
+	for _, absent := range []string{"added marker", "copy marker"} {
+		if strings.Contains(m.Source, absent) {
+			t.Errorf("diff-first source embedded %s", absent)
+		}
+	}
+	for _, want := range []string{"rename from old", "rename to new", "copy-dest (added; mode 100644) (from copy-origin)", "read in checkout"} {
 		if !strings.Contains(m.Source, want) {
 			t.Errorf("missing %q", want)
+		}
+	}
+	fullMat, fullErr := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}, FullContext: true})
+	if fullErr != nil {
+		t.Fatal(fullErr)
+	}
+	for _, marker := range []string{"added marker", "copy marker"} {
+		if n := strings.Count(fullMat.Source, marker); n != 1 {
+			t.Errorf("full-context source: %s occurs %d times, want 1", marker, n)
 		}
 	}
 	if m.Source != m.PartsSource {
 		t.Error("routes differ")
 	}
-	_, segments, ranges, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, partsHeading)
+	_, segments, ranges, e := materialManifestAt(c.Repo, start, tree, fullMat.Files, fullMat.Texts, fullMat.Source, partsHeading)
 	if e != nil {
 		t.Fatal(e)
 	}

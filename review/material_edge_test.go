@@ -157,12 +157,18 @@ func TestMaterialAddedFileWithoutFinalNewline(t *testing.T) {
 	r.write("tail.txt", "TAIL_ONE\nTAIL_TWO")
 	r.commit("candidate", nil)
 	c, tree, m := r.material(start)
-	wantContains(t, m.Source, "--- tail.txt (added; mode 100644)\nTAIL_ONE\nTAIL_TWO\n\\ No newline at end of file\n")
-	manifest, segments, ranges, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, partsHeading)
+	wantContains(t, m.Source, "--- tail.txt (added; mode 100644) (17B, 2L; read in checkout)")
+	wantAbsent(t, m.Source, "TAIL_ONE", "TAIL_TWO")
+	fullMat, err := MaterialOf(Input{Candidate: c, Intent: Intent{Slug: "test"}, Evidence: Evidence{Pass: verify.Pass{Tree: tree, Green: true, Clean: true}}, FullContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, fullMat.Source, "--- tail.txt (added; mode 100644)\nTAIL_ONE\nTAIL_TWO\n\\ No newline at end of file\n")
+	manifest, segments, ranges, e := materialManifestAt(c.Repo, start, tree, fullMat.Files, fullMat.Texts, fullMat.Source, partsHeading)
 	if e != nil {
 		t.Fatal(e)
 	}
-	i, _ := entryOf(t, m.Files, "tail.txt")
+	i, _ := entryOf(t, fullMat.Files, "tail.txt")
 	if got, want := fmt.Sprint(manifest[i]["diff_stat"]), "map[added:2 deleted:0]"; got != want {
 		t.Errorf("diff_stat %s, want %s", got, want)
 	}
@@ -174,7 +180,7 @@ func TestMaterialAddedFileWithoutFinalNewline(t *testing.T) {
 		t.Errorf("ranges %v, want %v", got, want)
 	}
 	files := segmentsOf(segments, "tail.txt", "file")
-	if len(files) != 1 || m.Source[files[0].Start:files[0].End] != "TAIL_ONE\nTAIL_TWO" {
+	if len(files) != 1 || fullMat.Source[files[0].Start:files[0].End] != "TAIL_ONE\nTAIL_TWO" {
 		t.Errorf("file segments %v", files)
 	}
 }
@@ -192,7 +198,7 @@ func TestMaterialModeOnlyChange(t *testing.T) {
 	if f["status"] != "changed" || f["mode"] != "100755" {
 		t.Errorf("catalog entry %v", f)
 	}
-	manifest, _, _, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, partsHeading)
+	manifest, _, _, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, diffFirstHeading)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -256,7 +262,7 @@ func TestMaterialDeletedFile(t *testing.T) {
 	if f["status"] != "deleted" || f["mode"] != "100644" {
 		t.Errorf("catalog entry %v", f)
 	}
-	manifest, segments, ranges, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, partsHeading)
+	manifest, segments, ranges, e := materialManifestAt(c.Repo, start, tree, m.Files, m.Texts, m.Source, diffFirstHeading)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -561,6 +567,10 @@ func TestExternalReviewSetsLeanBriefForRequestIntent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newEdgeRepo(t)
 			r.write("app.txt", "before\n")
+			if tc.multiPart {
+				r.write("a.txt", strings.Repeat("old line a of multi-part source\n", 400))
+				r.write("b.txt", strings.Repeat("old line b of multi-part source\n", 400))
+			}
 			start := r.commit("start", nil)
 			if tc.multiPart {
 				r.write("a.txt", strings.Repeat("line a of multi-part source\n", 400))

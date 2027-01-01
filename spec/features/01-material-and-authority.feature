@@ -6,7 +6,7 @@ Feature: Review material and authority
     When the candidate edits "app.txt", deletes "old.txt", adds UTF-8 "added.txt", adds binary "blob.bin", and edits allowed protected "guard.sh"
     And review material is built for the ordinary Intent
     Then the material catalog records changed "app.txt", deleted "old.txt", added "added.txt", added "blob.bin", and changed the allowed protected file
-    And the material source contains the diff of "app.txt" and "old.txt", the full text of "added.txt", a binary marker for "blob.bin", and the full diff of the allowed protected file
+    And the material source contains the diff of "app.txt" and "old.txt", a diff-first summary for "added.txt", a binary marker for "blob.bin", and the full diff of the allowed protected file
     And the material authority lists the allowed protected edit with its reason
     And the material authority contains start README and testing rules, and switches to checkout README when README is protected
     And the material authority carries each living model and feature whole under its path and no committed Intent model

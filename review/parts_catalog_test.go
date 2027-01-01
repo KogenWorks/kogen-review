@@ -291,8 +291,9 @@ func wideReviewWith(t *testing.T, r *edgeRepo, start string, x *wideExec) (*wide
 				return sess.Round(ctx, in)
 			},
 		},
-		Number: 1,
-		Run:    Run{ID: "run", Dir: dir},
+		Number:      1,
+		Run:         Run{ID: "run", Dir: dir},
+		FullContext: true,
 	}
 	var ex executor.Executor = x
 	if x.size != nil {

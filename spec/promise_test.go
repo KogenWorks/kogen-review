@@ -151,10 +151,19 @@ func promiseCatalog(t *testing.T, _ *reviewWorld) {
 	if !slices.Equal(paths, []string{"edit.txt", "gone.txt", "new.txt"}) {
 		t.Fatalf("catalog paths %v", paths)
 	}
-	for _, want := range []string{"\n-gone line\n", "\n-one\n", "\n+two\n", "\nfirst\nsecond\nthird\n"} {
+	for _, want := range []string{"\n-gone line\n", "\n-one\n", "\n+two\n", "new.txt (added; mode 100644)", "read in checkout"} {
 		if !strings.Contains(m.Source, want) {
 			t.Fatalf("source missing %q:\n%s", want, m.Source)
 		}
+	}
+	if strings.Contains(m.Source, "\nfirst\nsecond\nthird\n") {
+		t.Fatalf("diff-first source embedded full added file content:\n%s", m.Source)
+	}
+	fullIn := in
+	fullIn.FullContext = true
+	fullMat := material(t, fullIn)
+	if !strings.Contains(fullMat.Source, "\nfirst\nsecond\nthird\n") {
+		t.Fatalf("full-context source missing added file content:\n%s", fullMat.Source)
 	}
 	for _, heading := range []string{"# Testing rules (docs/testing-rules.md)\n"} {
 		_, after, ok := strings.Cut(m.Authority, heading)
@@ -561,10 +570,12 @@ func promiseReset(t *testing.T, _ *reviewWorld) {
 func partsInput(t *testing.T, padding int) (review.Input, *specEnv) {
 	t.Helper()
 	intent := "# Parts\n\nSlug: p\nModel: not applicable — p\n" + strings.Repeat("authority ", padding)
-	return makeRepoInput(t, "p", intent, plainFeature, map[string]string{"base.txt": "x\n"}, map[string][]byte{
+	in, env := makeRepoInput(t, "p", intent, plainFeature, map[string]string{"base.txt": "x\n"}, map[string][]byte{
 		"a.txt": []byte(strings.Repeat("line-a-payload-0123456789\n", 700)),
 		"b.txt": []byte(strings.Repeat("line-b-payload-9876543210\n", 700)),
 	}, nil)
+	in.FullContext = true
+	return in, env
 }
 
 func externalRun(in review.Input, env *specEnv, t *testing.T, limit int) (*specExecutor, review.Result, error) {
@@ -649,6 +660,7 @@ func promiseGenerated(t *testing.T, _ *reviewWorld) {
 	extra := []byte(strings.Repeat("extra-payload-0123456789\n", 1400))
 	runCase := func(name string, start map[string]string, body string, configure func(*review.Commands)) (review.Input, *specEnv, *specExecutor, error) {
 		in, env := makeRepoInput(t, "p", "# G\n\nSlug: p\nModel: not applicable — g\n", plainFeature, start, map[string][]byte{"gen.txt": []byte(body), "extra.txt": extra}, nil)
+		in.FullContext = true
 		configure(&in.Evidence.Commands)
 		ex, _, err := externalRun(in, env, t, 36000)
 		return in, env, ex, err

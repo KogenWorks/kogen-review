@@ -165,7 +165,7 @@ func TestMaterialLocatesAShortenedBlock(t *testing.T) {
 	before := catalogLine(3000) + "\n"
 	after := strings.Replace(before, `"k900":900`, `"k900":901`, 1)
 	c, tree, m := changedMaterial(t, map[string]string{"catalog.json": before}, map[string]*string{"catalog.json": &after})
-	manifest, segments, ranges, err := materialManifestAt(c.Repo, c.Start, tree, m.Files, m.Texts, m.Source, partsHeading)
+	manifest, segments, ranges, err := materialManifestAt(c.Repo, c.Start, tree, m.Files, m.Texts, m.Source, diffFirstHeading)
 	if err != nil {
 		t.Fatal(err)
 	}

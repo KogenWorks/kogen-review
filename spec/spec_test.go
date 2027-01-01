@@ -544,17 +544,32 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the material source contains the diff of "([^"]+)" and "([^"]+)", the full text of "([^"]+)", a binary marker for "([^"]+)", and the full diff of the allowed protected file$`),
+			re: regexp.MustCompile(`^the material source contains the diff of "([^"]+)" and "([^"]+)", a diff-first summary for "([^"]+)", a binary marker for "([^"]+)", and the full diff of the allowed protected file$`),
 			fn: func(t *testing.T, w *reviewWorld, st gherkinStep, m []string) {
 				src := w.mat.Source
 				allowed := w.in.Candidate.AllowedProtected[0].Path
-				for _, want := range []string{"diff --git a/" + m[1], "-before", "+after", "diff --git a/" + m[2], m[3], "hello added", m[4], "(binary)", "diff --git a/" + allowed, " check one\n-check two\n+check three\n"} {
+				for _, want := range []string{"diff --git a/" + m[1], "-before", "+after", "diff --git a/" + m[2], m[3] + " (added; mode 100644)", "read in checkout", m[4], "(binary)", "diff --git a/" + allowed, " check one\n-check two\n+check three\n"} {
 					if !strings.Contains(src, want) {
 						t.Fatalf("source missing %q:\n%s", want, src)
 					}
 				}
+				if strings.Contains(src, "hello added") {
+					t.Fatalf("diff-first source embedded full added file content:\n%s", src)
+				}
 				if strings.Contains(src, "BINSENTINEL") {
 					t.Fatalf("source leaked binary bytes")
+				}
+				fullIn := w.in
+				fullIn.FullContext = true
+				fullMat, err := review.MaterialOf(fullIn)
+				if err != nil {
+					t.Fatalf("MaterialOf(FullContext) failed: %v", err)
+				}
+				if !strings.Contains(fullMat.Source, "hello added") {
+					t.Fatalf("full-context source missing added file content:\n%s", fullMat.Source)
+				}
+				if len(src) >= len(fullMat.Source) {
+					t.Fatalf("diff-first source (%d) not smaller than full-context (%d)", len(src), len(fullMat.Source))
 				}
 			},
 		},
@@ -1908,6 +1923,7 @@ func makeBindings() []stepBinding {
 						{Ending: executor.EndFinish, Structured: json.RawMessage(`{"verdict":"approve","findings":[]}`)},
 					},
 				}
+				w.in.FullContext = true
 				w.res1, w.err1 = review.NewExternal(ex, ex.Describe(), 4).Review(context.Background(), w.in, w.env)
 				w.checks["parts_starts"] = ex.starts
 
@@ -1951,6 +1967,7 @@ func makeBindings() []stepBinding {
 				intent := "# Gen\n\nSlug: gen\nModel: not applicable — gen\n"
 
 				inMatch, envMatch := makeRepoInput(t, "gen", intent, "Feature: Gen\n  Scenario: Ok\n    Then ok\n", map[string]string{"gen.sh": script}, map[string][]byte{"gen.txt": []byte(body), "extra.txt": []byte(strings.Repeat("extra-payload-0123456789\n", 260))}, nil)
+				inMatch.FullContext = true
 				inMatch.Evidence.Commands.Fix = []string{genCmd}
 				exMatch := &specExecutor{
 					t:           t,
@@ -1965,6 +1982,7 @@ func makeBindings() []stepBinding {
 				w.checks["gen_match_sha"] = sha256Hex([]byte(body))
 
 				inMis, envMis := makeRepoInput(t, "gen", intent, "Feature: Gen\n  Scenario: Ok\n    Then ok\n", map[string]string{"gen.sh": script}, map[string][]byte{"gen.txt": []byte(body + "TAMPERED\n"), "extra.txt": []byte(strings.Repeat("extra-payload-0123456789\n", 260))}, nil)
+				inMis.FullContext = true
 				inMis.Evidence.Commands.Fix = []string{genCmd}
 				exMis := &specExecutor{t: t, promptLimit: 36000}
 				w.checks["gen_mis_res"], w.checks["gen_mis_err"] = review.NewExternal(exMis, exMis.Describe(), 4).Review(context.Background(), inMis, envMis)
@@ -1977,6 +1995,7 @@ func makeBindings() []stepBinding {
 				unconfBody := unconfHeader + strings.Repeat("generated-line-0123456789\n", 260)
 				unconfScript := "#!/bin/sh\necho ran > '" + unconfMarker + "'\n"
 				inUnconf, envUnconf := makeRepoInput(t, "gen", intent, "Feature: Gen\n  Scenario: Ok\n    Then ok\n", map[string]string{"unconf.sh": unconfScript}, map[string][]byte{"gen.txt": []byte(unconfBody), "extra.txt": []byte(strings.Repeat("extra-payload-0123456789\n", 260))}, nil)
+				inUnconf.FullContext = true
 				exUnconf := &specExecutor{
 					t:           t,
 					promptLimit: 36000,

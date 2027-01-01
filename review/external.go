@@ -160,7 +160,11 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	for _, text := range messages {
 		authority += "\n" + text + "\n"
 	}
-	stable := authority + "\n" + reviewTask
+	task := reviewDiffFirstTask
+	if in.FullContext {
+		task = reviewTask
+	}
+	stable := authority + "\n" + task
 	dir := filepath.Join(in.Run.Dir, "executor-review")
 
 	lean := IsRequestIntent(in.Intent.Text)
@@ -201,7 +205,11 @@ func reviewStop(detail string) *sys.Error {
 // Mandatory material that leaves no room for source stops before anything is sent.
 func (x External) reviewInParts(ctx context.Context, v *xreview, role project.Role, pass verify.Pass, m MaterialSet, authority string, whole int, dir string, lean bool) (Result, error) {
 	in, env := v.in, v.env
-	stable := authority + "\n" + reviewPartsTask
+	task := reviewDiffFirstPartsTask
+	if in.FullContext {
+		task = reviewPartsTask
+	}
+	stable := authority + "\n" + task
 	// A large generated file is checked against its regenerating command before anything is
 	// written or sent: a different output is a blocking finding.
 	generated, err := generatedCandidates(in, pass.Tree, m)
