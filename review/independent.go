@@ -1167,9 +1167,9 @@ func (r *run) converse(ctx context.Context) (Result, error) {
 					outs = append(outs, call.Output("accepted"))
 				}
 			default:
-				// The reviewer's own edits advance the seen tree: only write_file and shell, and
+				// The reviewer's own edits advance the seen tree: only write_file, edit_file and shell, and
 				// only when the tree before the call was the seen tree.
-				edits := call.Name == "write_file" || call.Name == "shell"
+				edits := call.Name == "write_file" || call.Name == "edit_file" || call.Name == "shell"
 				before := ""
 				if edits {
 					if before, err = candidateTree(r.in.Candidate); err != nil {
@@ -1215,6 +1215,11 @@ func (r *run) converse(ctx context.Context) (Result, error) {
 					}
 					if before == r.seenTree() {
 						r.sess.Seen = after
+						if after != before {
+							if err := r.save(route.StageReview); err != nil {
+								return nil, err
+							}
+						}
 					}
 				}
 				result := out.Cut()
