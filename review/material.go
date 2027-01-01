@@ -439,12 +439,13 @@ var (
 	lockVersionRe = regexp.MustCompile(`^(\s+[A-Za-z0-9_.-]+ \()([0-9][0-9A-Za-z.+_-]*)(\).*)$`)
 )
 
-func committedIntentFindings(files []map[string]any) []map[string]any {
+func committedIntentFindings(files []map[string]any, slug string) []map[string]any {
+	ownPackage := ".kogen/intents/" + slug + "/"
 	var findings []map[string]any
 	for _, f := range files {
 		path, _ := f["path"].(string)
 		status, _ := f["status"].(string)
-		if (status != "added" && status != "changed") || !strings.HasPrefix(path, ".kogen/intents/") {
+		if (status != "added" && status != "changed") || !strings.HasPrefix(path, ".kogen/intents/") || strings.HasPrefix(path, ownPackage) {
 			continue
 		}
 		findings = append(findings, map[string]any{

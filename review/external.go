@@ -140,7 +140,7 @@ func (x External) Review(ctx context.Context, in Input, env Env) (res Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if findings := committedIntentFindings(m.Files); len(findings) > 0 {
+	if findings := committedIntentFindings(m.Files, in.Intent.Slug); len(findings) > 0 {
 		findings, dropped := cutFindings(findings)
 		base := pass
 		r := &run{in: in, env: env, pass: pass, external: true, base: &base, sess: Session{Role: role, Usage: core.ZeroTokens(), Seen: pass.Tree}}

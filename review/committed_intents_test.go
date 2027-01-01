@@ -245,6 +245,17 @@ func TestCommittedIntentBlocking(t *testing.T) {
 			wantBlock: false,
 		},
 		{
+			name:      "Native review approves the reviewed Intent's own added package",
+			candidate: map[string]string{".kogen/intents/fixture/notes.md": "added\n"},
+			wantBlock: false,
+		},
+		{
+			name:      "Native review blocks a package whose slug only starts with the reviewed slug",
+			candidate: map[string]string{".kogen/intents/fixture-other/notes.md": "added\n"},
+			wantPath:  ".kogen/intents/fixture-other/notes.md",
+			wantBlock: true,
+		},
+		{
 			name:      "External review blocks an added intent path before starting a session",
 			candidate: map[string]string{".kogen/intents/sample/notes.md": "added\n"},
 			external:  true,
