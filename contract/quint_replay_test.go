@@ -23,7 +23,7 @@ const (
 	quintInventory = "testdata/quint/paths.json"
 )
 
-// quint runs the caller's Quint tool (captured in TestMain) and returns its stdout.
+// quint runs the Quint tool resolved in TestMain and returns its stdout.
 func quint(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.Command(quintNode, append([]string{quintTool}, args...)...).Output()
@@ -70,7 +70,7 @@ func quintReplayAction(t *testing.T, action string) (repairs int, verdict string
 // (model digest, trace digest, tool version, required and executed paths) in t.ArtifactDir.
 func TestQuintReplay(t *testing.T) {
 	if quintNode == "" || quintTool == "" {
-		t.Fatal("the Quint tool is unavailable: the caller must set KOGEN_NODE and KOGEN_QUINT")
+		t.Fatal("the Quint tool is unavailable: the caller must set KOGEN_NODE and KOGEN_QUINT, or have an installed kogen on PATH")
 	}
 	modelBytes, err := os.ReadFile(quintModel)
 	if err != nil {

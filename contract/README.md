@@ -4,6 +4,8 @@ This package is the contract of kogen-review with its consumer, kogen-build. It 
 
 An intended interface change edits this contract together with paired consumer items: the kogen-build tests named in each test's comment.
 
+`go test ./...` needs Kogen's Node and Quint for the Quint replay (`TestQuintReplay`): from `KOGEN_NODE` and `KOGEN_QUINT`, or, for whichever is unset, from an installed `kogen` on PATH. Without them the replay fails.
+
 Run it with the rest of the module, or alone:
 
 ```sh
@@ -14,7 +16,7 @@ go test -race -count=1 ./contract/...
 
 - The cases are copied and adapted from kogen-build's own tests of the review, at `b47cde70dcdf4fea58f2043b31619b07e8bdc9da` (`build/review_test.go`, `review_lineup_test.go`, `review_parts_build_test.go`, `review_prefill_test.go`, `k_revod_gate_test.go`, `k_reviewretry2_test.go`, `legacy_test.go`, `state_golden_test.go`), and from its call sites: `build/host.go` (`delegate{review.Independent{}}`), `build/executor_external.go` (`delegate{review.NewExternal(ex, desc, max)}`), `build/hooks.go` (`review.File`), `build/review_retry.go` (`review.DecodeSession`) and `build/legacy.go` (`review.Session`, `Submitted`, `Verdict`, `Session.Encode`).
 - No Build is involved. A review's `Input` is a saved candidate in a `t.TempDir()` Git checkout (a start commit and the candidate in the checkout) with a run folder; the review makes its material and reads the candidate's trees from it. Its `Env` is a fake that scripts the model's answers (`provider.Response` values returned by `Request`) and the verification passes, and records what the reviewer asks of its caller. The external executor is a fake `executor.Executor` whose sessions return scripted structured verdicts. `saved_candidate_test.go` is the saved-candidate harness: a real Git checkout whose HEAD is the saved candidate commit, with a version 4 checkpoint (`.kogen/local/runs/<id>/checkpoint.json`, an envelope and a state the test declares itself, written with kogen-build's persisted keys and read back through review's own types) in its run folder; the review's `Input` is built from that checkpoint read back from disk, the native reviewer reads the checkout with its real `read_file` tool, the `Env` is the harness's own, and the resume uses the checkpoint of the saved state's continuation.
-- `TestMain` strips `GIT_*` and `KOGEN_*`, sets a HOME of its own, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, and calls `durable.SkipSyncInTests`.
+- `TestMain` resolves the Quint replay's Node and Quint, then strips `GIT_*` and `KOGEN_*`, sets a HOME of its own, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, and calls `durable.SkipSyncInTests`.
 - The suite imports only the standard library, `review`, kogen-executor `core` and `executor`, kogen-coordinator `project`, `route` and `durable`, kogen-verification `verify` and kogen-loop `provider`, `sys` and `tools`. No model runs and nothing reaches the network: there is no provider server at all, no fixed port and no shared path. It does not read kogen-review's own sources or kogen-build's goldens, has no `t.Skip`, no sleep and no build constraint, and passes with `-count=1`, `-trimpath` and `-race`.
 
 ## Behaviours and formats pinned

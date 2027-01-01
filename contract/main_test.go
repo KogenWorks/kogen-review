@@ -1,15 +1,19 @@
 package contract
 
 import (
+	"cmp"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/durable"
+	"github.com/KogenAI/kogen-verification/verify"
 )
 
-// quintNode and quintTool keep the caller's Node binary and Quint tool (KOGEN_NODE and
-// KOGEN_QUINT) for the Quint replay driver, captured before TestMain strips every KOGEN_*.
+// quintNode and quintTool keep the Node binary and Quint tool (KOGEN_NODE and KOGEN_QUINT, else
+// the installed Kogen's) for the Quint replay driver, resolved before TestMain strips every KOGEN_*.
 var quintNode, quintTool string
 
 // TestMain isolates the process from the caller: no inherited GIT_* or KOGEN_* variable, no
@@ -17,7 +21,9 @@ var quintNode, quintTool string
 // environment only through the fake host, and the run record's writes skip durable syncing as
 // in kogen-build's own test main.
 func TestMain(m *testing.M) {
-	quintNode, quintTool = os.Getenv("KOGEN_NODE"), os.Getenv("KOGEN_QUINT")
+	installed := installedKogenTools()
+	quintNode = cmp.Or(os.Getenv("KOGEN_NODE"), installed.Node)
+	quintTool = cmp.Or(os.Getenv("KOGEN_QUINT"), installed.Quint)
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "KOGEN_") || k == "EMAIL" {
@@ -36,4 +42,16 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
+}
+
+func installedKogenTools() verify.Tools {
+	onPath, err := exec.LookPath("kogen")
+	if err != nil {
+		return verify.Tools{}
+	}
+	program, err := filepath.EvalSymlinks(onPath)
+	if err != nil {
+		return verify.Tools{}
+	}
+	return verify.ToolsFromInstall(filepath.Dir(filepath.Dir(program)))
 }

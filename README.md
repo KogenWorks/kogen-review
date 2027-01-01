@@ -6,7 +6,7 @@ It is a component of [Kogen](https://github.com/KogenWorks/kogen), which pins an
 
 ## Setup
 
-You need Go 1.27.2 or later. Every dependency is a public Go module that the go command fetches from the public Go module proxy; nothing else needs setting up.
+You need Go 1.27.2 or later. Every dependency is a public Go module that the go command fetches from the public Go module proxy. `go test ./...` also needs Kogen's Node and Quint for the Quint replay in `contract/`: from `KOGEN_NODE` and `KOGEN_QUINT`, or from an installed `kogen` on PATH.
 
 ```sh
 git clone https://github.com/KogenWorks/kogen-review.git
@@ -40,7 +40,7 @@ Stdout is exactly one JSON line with the keys `verdict`, `findings`, `tree`, `re
 
 ## Testing
 
-Run `make check` as the one command before a change is finished.
+Run `make check` as the one command before a change is finished. `go test ./...` needs Kogen's Node and Quint, from `KOGEN_NODE` and `KOGEN_QUINT` or from an installed `kogen` on PATH; without them the Quint replay fails.
 
 ```sh
 go build ./... && go vet ./... && go test -race -count=1 ./...
