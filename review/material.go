@@ -225,7 +225,8 @@ func MaterialOf(in Input) (MaterialSet, error) {
 		if isRename {
 			old, wasThere = original[origin], true
 		}
-		if wasThere {
+		entry, isThere := current[p]
+		if wasThere && (isThere || !inEarlierIntentFolder(p, in.Intent.Slug)) {
 			paths := []string{p}
 			if isRename {
 				paths = []string{origin, p}
@@ -236,7 +237,6 @@ func MaterialOf(in Input) (MaterialSet, error) {
 			}
 			blocks = append(blocks, diffBlock{file: len(catalog), text: d})
 		}
-		entry, isThere := current[p]
 		tree, at := c.Start, old
 		if isThere {
 			tree, at = pass.Tree, entry
@@ -477,6 +477,12 @@ var (
 	}
 	lockVersionRe = regexp.MustCompile(`^(\s+[A-Za-z0-9_.-]+ \()([0-9][0-9A-Za-z.+_-]*)(\).*)$`)
 )
+
+func inEarlierIntentFolder(path, slug string) bool {
+	rest, underIntents := strings.CutPrefix(path, ".kogen/intents/")
+	folder, _, inFolder := strings.Cut(rest, "/")
+	return underIntents && inFolder && folder != slug
+}
 
 func committedIntentFindings(files []map[string]any, slug string) []map[string]any {
 	var findings []map[string]any
