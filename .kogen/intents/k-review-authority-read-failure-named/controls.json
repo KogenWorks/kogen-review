@@ -1,1 +1,0 @@
-{"deferred":"The correct implementation edits one function in the large review/material.go, and the acceptance builds the real review material through a temporary Go test, so the Build writes the implementation."}
