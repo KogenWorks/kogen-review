@@ -260,6 +260,11 @@ func TestValidateJudgesRequirementEvidenceOnTheCurrentTree(t *testing.T) {
 	acceptance := func(scenarios ...verify.ScenarioResult) *verify.Acceptance {
 		return &verify.Acceptance{Scenarios: scenarios}
 	}
+	template := func(name, status string) verify.ScenarioResult {
+		sc, title := scenario(name, status), "Add <n>"
+		sc.OutlineName = &title
+		return sc
+	}
 	approve := func(evidence, ref string) string {
 		return `{"verdict":"approve","findings":[],"requirements":[{"requirement":"R1","evidence":"` + evidence + `","ref":"` + ref + `","met":true}]}`
 	}
@@ -292,6 +297,9 @@ func TestValidateJudgesRequirementEvidenceOnTheCurrentTree(t *testing.T) {
 		{"failed", acceptance(scenario("S", "passed"), scenario("T", "failed")), "", "", approve("acceptance", "S and T"), nil, []string{`requirement "R1" cites acceptance scenario "T", which failed on the current tree: the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},
 		{"skipped", acceptance(scenario("S", "skipped")), "", "", approve("acceptance", "S"), nil, []string{`requirement "R1" cites acceptance scenario "S", whose result on the current tree is skipped, not passed: ` + suffix}},
 		{"passed", acceptance(scenario("S", "passed")), "", "", approve("acceptance", "S"), nil, nil},
+		{"template title with all rows passed", acceptance(template("Add 1", "passed"), template("Add 2", "passed")), "", "", approve("acceptance", "Add <n>"), nil, nil},
+		{"template title with a failed row", acceptance(template("Add 1", "passed"), template("Add 2", "failed")), "", "", approve("acceptance", "Add <n>"), nil, []string{`requirement "R1" cites acceptance scenario "Add 2", which failed on the current tree: the observed result contradicts met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},
+		{"one row of a template", acceptance(template("Add 1", "passed"), template("Add 2", "failed")), "", "", approve("acceptance", "Add 1"), nil, nil},
 		{"probe naming nothing", nil, "", "", approve("probe", "echo ok"), withOutput("c1", "echo ok", "exit status: 0\nok"), []string{`requirement "R1" cites probe "echo ok", which names no file or directory of the current tree: a probe is evidence only when it exercises the candidate; run a focused probe of the requirement with shell on the current tree and cite its exact command`}},
 		{"probe that failed", nil, "", "", approve("probe", "cat app.txt"), withOutput("c1", "cat app.txt", "exit status: 1\n"), []string{`requirement "R1" cites probe "cat app.txt", whose latest run in this review did not succeed (exit status 1): a probe that did not succeed does not show the requirement met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},
 		{"probe without output", nil, "", "", approve("probe", "cat app.txt"), call("c1", "cat app.txt"), []string{`requirement "R1" cites probe "cat app.txt", whose latest run in this review did not succeed (no exit status): a probe that did not succeed does not show the requirement met; repair the candidate, or submit changes with a blocking finding that quotes the requirement`}},

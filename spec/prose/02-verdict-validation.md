@@ -22,7 +22,7 @@ In native Review:
 
 - On `approve`, every `requirements` entry must have `met: true` and eligible evidence other than `none`.
 - A native `probe` citation (matched by exact command or recorded `probe-N` ref) must have run in this review, exited `0`, run on the current candidate tree, and named a file or directory of the current tree.
-- An `acceptance` citation must name a passed scenario (or unique step) of the current tree's pass; unknown, failed, stale, or ambiguous step citations are refused.
+- An `acceptance` citation must name a passed scenario (or unique step) of the current tree's pass, or a scenario template title as written, which cites every scenario made from it and requires all of them to have passed; unknown, failed, stale, or ambiguous step citations are refused.
 - A `check` citation must name a passed configured check of the current tree's pass; unknown, failed, or stale check citations are refused.
 - Duplicate requirement identities (trimmed, collapsed whitespace, case-insensitive) merge with `met: false` winning; a later `approve` cannot drop a requirement listed by an earlier accepted submission of the same review.
 - On `changes`, every `met: false` requirement must be quoted in a `blocking` finding's message.

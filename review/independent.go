@@ -2243,30 +2243,36 @@ func (e *evidenceCheck) check(quoted, ref string) (string, error) {
 }
 
 // citedScenarios are the scenarios ref identifies, in acceptance-result order. Whole scenario
-// names contained in ref take precedence (a name that is a proper substring of another contained
-// name does not count) and step text is then not consulted. Otherwise a scenario is cited by
-// contained step text that occurs in exactly one scenario. When none is cited, ambiguous are the
-// scenarios having contained step text shared by several scenarios.
+// names and template titles (citing all their scenarios) in ref take precedence over step text; a
+// proper substring of another such name does not count. Otherwise a scenario is cited by contained
+// step text that occurs in exactly one scenario. When none is cited, ambiguous are the scenarios
+// having contained step text shared by several scenarios.
 func citedScenarios(ref string, scenarios []verify.ScenarioResult) (cited, ambiguous []verify.ScenarioResult) {
-	var named []verify.ScenarioResult
-	for _, sc := range scenarios {
-		if sc.Name != "" && strings.Contains(ref, sc.Name) {
-			named = append(named, sc)
+	titles := func(sc verify.ScenarioResult) []string {
+		if sc.OutlineName == nil {
+			return []string{sc.Name}
 		}
+		return []string{sc.Name, *sc.OutlineName}
 	}
-	for _, sc := range named {
-		longer := false
-		for _, other := range named {
-			if len(other.Name) > len(sc.Name) && strings.Contains(other.Name, sc.Name) {
-				longer = true
-				break
+	var contained []string
+	for _, sc := range scenarios {
+		for _, title := range titles(sc) {
+			if title != "" && strings.Contains(ref, title) {
+				contained = append(contained, title)
 			}
 		}
-		if !longer {
+	}
+	citedByTitle := func(title string) bool {
+		return slices.Contains(contained, title) && !slices.ContainsFunc(contained, func(other string) bool {
+			return len(other) > len(title) && strings.Contains(other, title)
+		})
+	}
+	for _, sc := range scenarios {
+		if slices.ContainsFunc(titles(sc), citedByTitle) {
 			cited = append(cited, sc)
 		}
 	}
-	if len(named) > 0 {
+	if len(contained) > 0 {
 		return cited, nil
 	}
 	hasStep := func(sc verify.ScenarioResult, text string) bool {
